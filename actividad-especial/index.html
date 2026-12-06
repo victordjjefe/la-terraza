@@ -728,6 +728,8 @@ const auth = firebase.auth();
 const recordsCollection = db.collection("registros");
 // Índice auxiliar: un documento consolidado por número de WhatsApp.
 const consultorCollection = db.collection("consultorTablas");
+// Marca permanente de eliminaciones intencionales para impedir recuperaciones futuras.
+const deletedRecordsCollection = db.collection('registrosEliminados');
 // Estado remoto para que el bloqueo se aplique a todos los visitantes.
 const registrationStatusRef = db.collection("configuracion").doc("estadoRegistro");
 let registrationClosed = false;
@@ -1076,6 +1078,8 @@ async function deleteSingleRecord(index) {
     await db.runTransaction(async transaction => {
       const snapshots = await Promise.all(shardIds.map(id => transaction.get(tableShardRef(id))));
       const consultorSnap = consultorRef ? await transaction.get(consultorRef) : null;
+      const deletionRef = deletedRecordsCollection.doc(record.id);
+      const deletionSnap = await transaction.get(deletionRef);
       snapshots.forEach((snap, index) => {
         const id = shardIds[index];
         const occupied = snap.exists ? (snap.data().occupied || {}) : {};
@@ -1095,6 +1099,14 @@ async function deleteSingleRecord(index) {
         }
       }
       transaction.delete(recordsCollection.doc(record.id));
+      transaction.set(deletionRef, {
+        recordId: record.id,
+        name: String(record.name || ''),
+        whatsapp: consultorPhone,
+        deletedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        deletedBy: auth.currentUser ? auth.currentUser.uid : null,
+        tablesReleased: assignedCodes
+      }, { merge: true });
     });
     localRecords.splice(index, 1);
     renderAdminTable();
@@ -1872,12 +1884,10 @@ async function auditAndRecoverMissingRecords() {
   }
   const button = document.querySelector('button[onclick="auditAndRecoverMissingRecords()"]');
   if (button) { button.disabled = true; button.textContent = 'Revisando Firebase…'; }
-  let recovered = 0;
-  let skipped = 0;
+  let recovered = 0, skipped = 0;
   try {
     const [consultorSnapshot, recordsSnapshot] = await Promise.all([
-      consultorCollection.get(),
-      recordsCollection.get()
+      consultorCollection.get(), recordsCollection.get()
     ]);
     const existingIds = new Set(recordsSnapshot.docs.map(doc => doc.id));
     const candidates = [];
@@ -1888,7 +1898,12 @@ async function auditAndRecoverMissingRecords() {
         if (!recordId || existingIds.has(recordId) || !purchase || !Array.isArray(purchase.tablas)) return;
         const tables = [...new Set(purchase.tablas.map(normalizeTableCode).filter(Boolean))];
         if (!tables.length) return;
-        candidates.push({ recordId, phone: normalizeConsultorPhone(data.whatsapp || consultorDoc.id), name: String(purchase.nombre || data.nombre || '').trim(), tables });
+        candidates.push({
+          recordId,
+          phone: normalizeConsultorPhone(data.whatsapp || consultorDoc.id),
+          name: String(purchase.nombre || data.nombre || '').trim(),
+          tables
+        });
       });
     });
 
@@ -1896,19 +1911,50 @@ async function auditAndRecoverMissingRecords() {
       alert('Revisión terminada: no se encontraron compras auxiliares sin registro principal. No se modificó ningún dato.');
       return;
     }
-    if (!confirm(`Se encontraron ${candidates.length} compra(s) en Consultar tablas que no aparecen en el listado principal.\n\nSolo se recuperarán aquellas cuyas tablas continúen ocupadas por el mismo ID de registro. No se liberarán ni reasignarán tablas. ¿Deseas continuar?`)) return;
 
-    for (const item of candidates) {
+    // Previsualización y selección explícita: nunca recuperar todos automáticamente.
+    const preview = candidates.map((item, i) =>
+      `${i + 1}. ${item.name || '(sin nombre)'} | ${item.phone || '(sin celular)'} | ${item.tables.join(', ')} | ID: ${item.recordId}`
+    ).join('\n');
+    const answer = prompt(
+      `Se encontraron ${candidates.length} posibles registros faltantes.\n\n` +
+      `REVISA CADA CASO. Escribe únicamente los números de los registros que reconoces como VENTAS VIGENTES y deseas recuperar, separados por coma.\n` +
+      `Deja vacío o pulsa Cancelar para no modificar nada.\n\n${preview}\n\n` +
+      `Ejemplo: 1,3`
+    );
+    if (!answer || !answer.trim()) {
+      alert('No se recuperó ningún registro. Firebase no fue modificado.');
+      return;
+    }
+    const selectedIndexes = [...new Set(answer.split(',').map(v => Number(v.trim()) - 1)
+      .filter(n => Number.isInteger(n) && n >= 0 && n < candidates.length))];
+    if (!selectedIndexes.length) {
+      alert('No seleccionaste números válidos. No se modificó ningún dato.');
+      return;
+    }
+    const selected = selectedIndexes.map(i => candidates[i]);
+    const summary = selected.map(x => `${x.name || '(sin nombre)'} — ${x.phone} — ${x.tables.join(', ')}`).join('\n');
+    if (!confirm(`Vas a recuperar SOLO estos ${selected.length} registro(s):\n\n${summary}\n\nSe comprobará que sus tablas sigan ocupadas por el mismo ID y que no exista una marca de eliminación intencional. ¿Confirmas?`)) return;
+
+    for (const item of selected) {
       const shardIds = [...new Set(item.tables.map(tableShardId))];
       const recordRef = recordsCollection.doc(item.recordId);
+      const deletionRef = deletedRecordsCollection.doc(item.recordId);
       try {
         const wasCreated = await db.runTransaction(async transaction => {
-          const existing = await transaction.get(recordRef);
-          if (existing.exists) return false;
-          const shardSnapshots = await Promise.all(shardIds.map(id => transaction.get(tableShardRef(id))));
+          const [existing, deletionSnap, ...shardSnapshots] = await Promise.all([
+            transaction.get(recordRef),
+            transaction.get(deletionRef),
+            ...shardIds.map(id => transaction.get(tableShardRef(id)))
+          ]);
+          if (existing.exists || deletionSnap.exists) return false;
           const occupiedByShard = {};
-          shardSnapshots.forEach((snap, index) => { occupiedByShard[shardIds[index]] = snap.exists ? (snap.data().occupied || {}) : {}; });
-          const allTablesStillOwned = item.tables.every(code => occupiedByShard[tableShardId(code)]?.[code]?.recordId === item.recordId);
+          shardSnapshots.forEach((snap, index) => {
+            occupiedByShard[shardIds[index]] = snap.exists ? (snap.data().occupied || {}) : {};
+          });
+          const allTablesStillOwned = item.tables.every(code =>
+            occupiedByShard[tableShardId(code)]?.[code]?.recordId === item.recordId
+          );
           if (!allTablesStillOwned) return false;
           const configSnap = await transaction.get(tableConfigRef);
           const config = configSnap.exists ? configSnap.data() : {};
@@ -1937,10 +1983,10 @@ async function auditAndRecoverMissingRecords() {
       }
     }
     await loadRecords();
-    alert(`Revisión finalizada.\n\nRegistros recuperados: ${recovered}\nCasos omitidos por inconsistencias o errores: ${skipped}\n\nLas tablas no fueron liberadas ni reasignadas. Los registros recuperados quedan identificados para revisión administrativa.`);
+    alert(`Revisión finalizada.\n\nRegistros recuperados: ${recovered}\nCasos omitidos (ya existen, tienen marca de eliminación o sus tablas no coinciden): ${skipped}\n\nSolo se procesaron los registros que seleccionaste.`);
   } catch (error) {
     console.error('Error en auditoría y recuperación:', error);
-    alert('No se pudo completar la revisión. No se realizaron cambios fuera de las recuperaciones confirmadas. Revisa los permisos de lectura y escritura de Firestore.');
+    alert('No se pudo completar la revisión. No se modificó ningún registro que no hayas confirmado. Revisa los permisos de Firestore.');
   } finally {
     if (button) { button.disabled = false; button.textContent = '🛠️ Revisar y recuperar faltantes'; }
   }
