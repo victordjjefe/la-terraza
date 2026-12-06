@@ -729,7 +729,9 @@ const recordsCollection = db.collection("registros");
 // Índice auxiliar: un documento consolidado por número de WhatsApp.
 const consultorCollection = db.collection("consultorTablas");
 // Marca permanente de eliminaciones intencionales para impedir recuperaciones futuras.
-const deletedRecordsCollection = db.collection('registrosEliminados');
+// Las marcas de eliminación se guardan dentro del documento existente de consultorTablas,
+// evitando depender de una colección nueva que puede no estar autorizada por las reglas de Firestore.
+const deletedRecordsCollection = null;
 // Estado remoto para que el bloqueo se aplique a todos los visitantes.
 const registrationStatusRef = db.collection("configuracion").doc("estadoRegistro");
 let registrationClosed = false;
@@ -1078,35 +1080,37 @@ async function deleteSingleRecord(index) {
     await db.runTransaction(async transaction => {
       const snapshots = await Promise.all(shardIds.map(id => transaction.get(tableShardRef(id))));
       const consultorSnap = consultorRef ? await transaction.get(consultorRef) : null;
-      const deletionRef = deletedRecordsCollection.doc(record.id);
-      const deletionSnap = await transaction.get(deletionRef);
       snapshots.forEach((snap, index) => {
         const id = shardIds[index];
         const occupied = snap.exists ? (snap.data().occupied || {}) : {};
         assignedCodes.filter(code => tableShardId(code) === id).forEach(code => { if (occupied[code]?.recordId === record.id) delete occupied[code]; });
         transaction.set(tableShardRef(id), { occupied, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge:true });
       });
-      if (consultorSnap && consultorSnap.exists) {
-        const consultorData = consultorSnap.data() || {};
+      if (consultorRef) {
+        const consultorData = consultorSnap && consultorSnap.exists ? (consultorSnap.data() || {}) : {};
         const purchases = consultorData.compras && typeof consultorData.compras === 'object' ? { ...consultorData.compras } : {};
+        const deletedMap = consultorData.eliminados && typeof consultorData.eliminados === 'object' ? { ...consultorData.eliminados } : {};
         delete purchases[record.id];
-        if (!Object.keys(purchases).length) {
-          transaction.delete(consultorRef);
-        } else {
-          const remaining = Object.entries(purchases);
-          const latest = remaining[remaining.length - 1][1] || {};
-          transaction.set(consultorRef, { compras: purchases, registroId: remaining[remaining.length - 1][0], nombre: latest.nombre || consultorData.nombre || '', updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
-        }
+        deletedMap[record.id] = {
+          recordId: record.id,
+          nombre: String(record.name || ''),
+          deletedAt: new Date().toISOString(),
+          tablas: assignedCodes
+        };
+        const remaining = Object.entries(purchases);
+        const latest = remaining.length ? (remaining[remaining.length - 1][1] || {}) : {};
+        // Se conserva el documento del consultor como contenedor de marcas históricas,
+        // pero las compras eliminadas ya no aparecen en la consulta de tablas.
+        transaction.set(consultorRef, {
+          whatsapp: consultorPhone,
+          compras: purchases,
+          eliminados: deletedMap,
+          registroId: remaining.length ? remaining[remaining.length - 1][0] : null,
+          nombre: latest.nombre || consultorData.nombre || String(record.name || ''),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
       }
       transaction.delete(recordsCollection.doc(record.id));
-      transaction.set(deletionRef, {
-        recordId: record.id,
-        name: String(record.name || ''),
-        whatsapp: consultorPhone,
-        deletedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        deletedBy: auth.currentUser ? auth.currentUser.uid : null,
-        tablesReleased: assignedCodes
-      }, { merge: true });
     });
     localRecords.splice(index, 1);
     renderAdminTable();
@@ -1114,8 +1118,9 @@ async function deleteSingleRecord(index) {
     updateAssignmentSummary();
     alert(assigned.length ? `Registro eliminado. ${assigned.length} tabla(s) quedaron libres para nuevas asignaciones.` : 'Registro eliminado.');
   } catch (error) {
-    console.error(error);
-    alert("No se pudo eliminar el registro. Revisa las reglas de Firestore.");
+    console.error('Error detallado al eliminar registro:', error);
+    const detail = error && error.code ? `\nCódigo: ${error.code}` : '';
+    alert(`No se pudo eliminar el registro.${detail}\n\nNo se confirmó la eliminación. Revisa la consola del navegador si el problema continúa.`);
   }
 }
 
@@ -1894,8 +1899,9 @@ async function auditAndRecoverMissingRecords() {
     consultorSnapshot.docs.forEach(consultorDoc => {
       const data = consultorDoc.data() || {};
       const purchases = data.compras && typeof data.compras === 'object' ? data.compras : {};
+      const deletedMap = data.eliminados && typeof data.eliminados === 'object' ? data.eliminados : {};
       Object.entries(purchases).forEach(([recordId, purchase]) => {
-        if (!recordId || existingIds.has(recordId) || !purchase || !Array.isArray(purchase.tablas)) return;
+        if (!recordId || existingIds.has(recordId) || deletedMap[recordId] || !purchase || !Array.isArray(purchase.tablas)) return;
         const tables = [...new Set(purchase.tablas.map(normalizeTableCode).filter(Boolean))];
         if (!tables.length) return;
         candidates.push({
@@ -1939,15 +1945,16 @@ async function auditAndRecoverMissingRecords() {
     for (const item of selected) {
       const shardIds = [...new Set(item.tables.map(tableShardId))];
       const recordRef = recordsCollection.doc(item.recordId);
-      const deletionRef = deletedRecordsCollection.doc(item.recordId);
       try {
         const wasCreated = await db.runTransaction(async transaction => {
-          const [existing, deletionSnap, ...shardSnapshots] = await Promise.all([
+          const [existing, consultorSnap, ...shardSnapshots] = await Promise.all([
             transaction.get(recordRef),
-            transaction.get(deletionRef),
+            transaction.get(consultorCollection.doc(item.phone)),
             ...shardIds.map(id => transaction.get(tableShardRef(id)))
           ]);
-          if (existing.exists || deletionSnap.exists) return false;
+          const consultorData = consultorSnap.exists ? (consultorSnap.data() || {}) : {};
+          const deletedMap = consultorData.eliminados && typeof consultorData.eliminados === 'object' ? consultorData.eliminados : {};
+          if (existing.exists || deletedMap[item.recordId]) return false;
           const occupiedByShard = {};
           shardSnapshots.forEach((snap, index) => {
             occupiedByShard[shardIds[index]] = snap.exists ? (snap.data().occupied || {}) : {};
