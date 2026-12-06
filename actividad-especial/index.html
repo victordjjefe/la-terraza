@@ -466,6 +466,7 @@
                                 <button type="button" onclick="clearRecordSearch()" class="shrink-0 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg transition">Limpiar</button>
                             </div>
                             <div class="flex flex-wrap gap-2 shrink-0">
+                                <button type="button" onclick="auditAndRecoverMissingRecords()" class="bg-rose-700 hover:bg-rose-800 text-white text-xs sm:text-sm font-black px-3 py-2 rounded-lg">🛠️ Revisar y recuperar faltantes</button>
                                 <button type="button" onclick="copyRouletteNames()" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold px-3 py-2 rounded-lg">🎡 Copiar solo nombres</button>
                                 <button type="button" onclick="copyNamesAndTables()" class="bg-indigo-700 hover:bg-indigo-800 text-white text-xs sm:text-sm font-bold px-3 py-2 rounded-lg">📋 Copiar nombres + tablas</button>
                             </div>
@@ -1070,14 +1071,29 @@ async function deleteSingleRecord(index) {
   try {
     const assignedCodes = getAssigned(record);
     const shardIds = [...new Set(assignedCodes.map(tableShardId))];
+    const consultorPhone = normalizeConsultorPhone(record.whatsapp || '');
+    const consultorRef = consultorPhone ? consultorCollection.doc(consultorPhone) : null;
     await db.runTransaction(async transaction => {
       const snapshots = await Promise.all(shardIds.map(id => transaction.get(tableShardRef(id))));
+      const consultorSnap = consultorRef ? await transaction.get(consultorRef) : null;
       snapshots.forEach((snap, index) => {
         const id = shardIds[index];
         const occupied = snap.exists ? (snap.data().occupied || {}) : {};
         assignedCodes.filter(code => tableShardId(code) === id).forEach(code => { if (occupied[code]?.recordId === record.id) delete occupied[code]; });
         transaction.set(tableShardRef(id), { occupied, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge:true });
       });
+      if (consultorSnap && consultorSnap.exists) {
+        const consultorData = consultorSnap.data() || {};
+        const purchases = consultorData.compras && typeof consultorData.compras === 'object' ? { ...consultorData.compras } : {};
+        delete purchases[record.id];
+        if (!Object.keys(purchases).length) {
+          transaction.delete(consultorRef);
+        } else {
+          const remaining = Object.entries(purchases);
+          const latest = remaining[remaining.length - 1][1] || {};
+          transaction.set(consultorRef, { compras: purchases, registroId: remaining[remaining.length - 1][0], nombre: latest.nombre || consultorData.nombre || '', updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        }
+      }
       transaction.delete(recordsCollection.doc(record.id));
     });
     localRecords.splice(index, 1);
@@ -1845,6 +1861,89 @@ async function syncInventoryFromExistingRecords() {
       if (changed || !snap.exists) transaction.set(tableShardRef(id), { occupied, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
     });
   });
+}
+
+// Compara el índice consultorTablas con registros y recupera únicamente compras
+// cuyo ID no existe y cuyas tablas siguen ocupadas por ese mismo ID.
+async function auditAndRecoverMissingRecords() {
+  if (!auth.currentUser) {
+    alert('Inicia sesión como administrador antes de ejecutar la revisión.');
+    return;
+  }
+  const button = document.querySelector('button[onclick="auditAndRecoverMissingRecords()"]');
+  if (button) { button.disabled = true; button.textContent = 'Revisando Firebase…'; }
+  let recovered = 0;
+  let skipped = 0;
+  try {
+    const [consultorSnapshot, recordsSnapshot] = await Promise.all([
+      consultorCollection.get(),
+      recordsCollection.get()
+    ]);
+    const existingIds = new Set(recordsSnapshot.docs.map(doc => doc.id));
+    const candidates = [];
+    consultorSnapshot.docs.forEach(consultorDoc => {
+      const data = consultorDoc.data() || {};
+      const purchases = data.compras && typeof data.compras === 'object' ? data.compras : {};
+      Object.entries(purchases).forEach(([recordId, purchase]) => {
+        if (!recordId || existingIds.has(recordId) || !purchase || !Array.isArray(purchase.tablas)) return;
+        const tables = [...new Set(purchase.tablas.map(normalizeTableCode).filter(Boolean))];
+        if (!tables.length) return;
+        candidates.push({ recordId, phone: normalizeConsultorPhone(data.whatsapp || consultorDoc.id), name: String(purchase.nombre || data.nombre || '').trim(), tables });
+      });
+    });
+
+    if (!candidates.length) {
+      alert('Revisión terminada: no se encontraron compras auxiliares sin registro principal. No se modificó ningún dato.');
+      return;
+    }
+    if (!confirm(`Se encontraron ${candidates.length} compra(s) en Consultar tablas que no aparecen en el listado principal.\n\nSolo se recuperarán aquellas cuyas tablas continúen ocupadas por el mismo ID de registro. No se liberarán ni reasignarán tablas. ¿Deseas continuar?`)) return;
+
+    for (const item of candidates) {
+      const shardIds = [...new Set(item.tables.map(tableShardId))];
+      const recordRef = recordsCollection.doc(item.recordId);
+      try {
+        const wasCreated = await db.runTransaction(async transaction => {
+          const existing = await transaction.get(recordRef);
+          if (existing.exists) return false;
+          const shardSnapshots = await Promise.all(shardIds.map(id => transaction.get(tableShardRef(id))));
+          const occupiedByShard = {};
+          shardSnapshots.forEach((snap, index) => { occupiedByShard[shardIds[index]] = snap.exists ? (snap.data().occupied || {}) : {}; });
+          const allTablesStillOwned = item.tables.every(code => occupiedByShard[tableShardId(code)]?.[code]?.recordId === item.recordId);
+          if (!allTablesStillOwned) return false;
+          const configSnap = await transaction.get(tableConfigRef);
+          const config = configSnap.exists ? configSnap.data() : {};
+          const unitPrice = Math.max(1, Number(config.pricePerTable) || PRICE_PER_TABLE);
+          transaction.set(recordRef, {
+            date: 'Fecha original no disponible · Registro recuperado',
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            name: item.name || 'Nombre no disponible',
+            neighborhood: '',
+            whatsapp: item.phone,
+            tablesCount: item.tables.length,
+            tablesAssigned: item.tables,
+            totalPrice: item.tables.length * unitPrice,
+            receiptUrl: '',
+            processed: false,
+            assignmentMethod: 'RECUPERACION_INDICE_CONSULTOR',
+            recoveredAt: firebase.firestore.FieldValue.serverTimestamp(),
+            recoveryNote: 'Documento reconstruido desde consultorTablas. Fecha original y comprobante no disponibles.'
+          });
+          return true;
+        });
+        if (wasCreated) { recovered++; existingIds.add(item.recordId); } else skipped++;
+      } catch (error) {
+        console.error('No se pudo recuperar el registro', item.recordId, error);
+        skipped++;
+      }
+    }
+    await loadRecords();
+    alert(`Revisión finalizada.\n\nRegistros recuperados: ${recovered}\nCasos omitidos por inconsistencias o errores: ${skipped}\n\nLas tablas no fueron liberadas ni reasignadas. Los registros recuperados quedan identificados para revisión administrativa.`);
+  } catch (error) {
+    console.error('Error en auditoría y recuperación:', error);
+    alert('No se pudo completar la revisión. No se realizaron cambios fuera de las recuperaciones confirmadas. Revisa los permisos de lectura y escritura de Firestore.');
+  } finally {
+    if (button) { button.disabled = false; button.textContent = '🛠️ Revisar y recuperar faltantes'; }
+  }
 }
 
 async function loadRecords() {
