@@ -73,6 +73,69 @@
           #admin-table tbody td:nth-child(7) { font-size:14px !important; }
           #admin-table tbody td:nth-child(8) { font-size:15px !important; }
         }
+
+        /* Acciones flotantes exclusivas del paso público de selección.
+           No cambian el panel administrativo ni la lógica de registro. */
+        #purchase-step-details form#bingo-form { padding-bottom: 6.5rem; }
+        .client-floating-actions {
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          z-index: 45;
+          padding: .65rem .75rem calc(.65rem + env(safe-area-inset-bottom, 0px));
+          background: rgba(255,255,255,.97);
+          border-top: 1px solid #cbd5e1;
+          box-shadow: 0 -8px 24px rgba(15,23,42,.12);
+          backdrop-filter: blur(10px);
+        }
+        .client-floating-actions-inner {
+          display: flex;
+          align-items: stretch;
+          gap: .6rem;
+          width: 100%;
+          max-width: 28rem;
+          margin: 0 auto;
+        }
+        .client-back-button {
+          flex: 0 0 34%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: .4rem;
+          min-height: 3.35rem;
+          padding: .75rem .6rem;
+          border: 1px solid #cbd5e1;
+          border-radius: .75rem;
+          background: #f1f5f9;
+          color: #334155;
+          font-size: .9rem;
+          font-weight: 800;
+        }
+        .client-back-button:hover { background: #e2e8f0; }
+        .client-floating-submit {
+          flex: 1 1 auto;
+          min-width: 0;
+          min-height: 3.35rem;
+          padding: .75rem .65rem;
+          border: 0;
+          border-radius: .75rem;
+          color: #fff;
+          font-size: .9rem;
+          line-height: 1.2;
+          font-weight: 900;
+          box-shadow: 0 4px 10px rgba(15,23,42,.12);
+        }
+        .client-floating-submit:disabled {
+          cursor: not-allowed;
+          background: #94a3b8 !important;
+          color: #f8fafc;
+          box-shadow: none;
+        }
+        @media (max-width: 360px) {
+          .client-back-button { flex-basis: 31%; font-size: .82rem; }
+          .client-floating-submit { font-size: .82rem; }
+        }
     </style>
 </head>
 <body class="bg-slate-200 text-slate-800 min-h-screen flex flex-col justify-between">
@@ -280,8 +343,12 @@
                                 <span class="font-bold text-indigo-950">Total pagado declarado</span>
                                 <strong id="final-total-display" class="text-xl text-indigo-800">$3.000</strong>
                             </div>
-                            <button type="submit" id="submit-btn" disabled class="w-full bg-slate-400 text-white font-black text-lg py-4 px-6 rounded-xl shadow-lg">Selecciona tus tablas para continuar</button>
-                            <button type="button" onclick="backToProofStep()" class="inline-flex items-center justify-center gap-2 self-start bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-sm px-4 py-2 rounded-lg shadow-sm"><span aria-hidden="true">←</span><span>Volver</span></button>
+                            <div id="client-floating-actions" class="client-floating-actions">
+                                <div class="client-floating-actions-inner">
+                                    <button type="button" onclick="backToProofStep()" class="client-back-button"><span aria-hidden="true">←</span><span>Volver</span></button>
+                                    <button type="submit" id="submit-btn" disabled class="client-floating-submit bg-slate-400">Selecciona tus tablas para continuar</button>
+                                </div>
+                            </div>
                         </form>
                     </div>
                     </div>
@@ -622,6 +689,13 @@
             <div><label class="font-bold">Nombre completo</label><input id="edit-name" class="w-full px-4 py-3 border-2 rounded-xl"></div>
             <div><label class="font-bold">WhatsApp</label><input id="edit-whatsapp" maxlength="10" class="w-full px-4 py-3 border-2 rounded-xl"></div>
             <div><label class="font-bold">Cantidad de tablas</label><input id="edit-tables" type="number" min="1" class="w-full px-4 py-3 border-2 rounded-xl"></div>
+            <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
+                <label for="edit-free-record" class="flex items-center gap-3 cursor-pointer">
+                    <input id="edit-free-record" type="checkbox" class="h-5 w-5 accent-amber-600">
+                    <span class="font-extrabold text-amber-950">Marcar registro completo como GRATIS</span>
+                </label>
+                <p class="text-xs leading-relaxed text-amber-900">Las tablas seguirán asignadas y ocupadas. Este registro no sumará dinero al contador de recaudo.</p>
+            </div>
             <div class="flex gap-3"><button onclick="closeEditModal()" class="w-1/2 bg-slate-200 py-3 rounded-xl font-bold">Cancelar</button><button onclick="saveEditRecord()" class="w-1/2 bg-indigo-600 text-white py-3 rounded-xl font-bold">Guardar</button></div>
         </div>
     </div>
@@ -769,6 +843,7 @@ function openEditModal(index) {
   document.getElementById('edit-name').value = r.name || '';
   document.getElementById('edit-whatsapp').value = r.whatsapp || '';
   document.getElementById('edit-tables').value = r.tablesCount || 1;
+  document.getElementById('edit-free-record').checked = r.isFreeRecord === true;
   showModal('edit-modal');
 }
 
@@ -780,13 +855,40 @@ async function saveEditRecord(){
   const name = document.getElementById('edit-name').value.trim();
   const whatsapp = document.getElementById('edit-whatsapp').value.trim();
   const tables = parseInt(document.getElementById('edit-tables').value,10);
+  const isFreeRecord = document.getElementById('edit-free-record').checked;
   if (!record || name.split(/\s+/).filter(Boolean).length < 2) { alert('Debe colocar nombre y apellido.'); return; }
   if (whatsapp.length !== 10 || !Number.isInteger(tables) || tables < 1) { alert('Verifica WhatsApp y cantidad de tablas.'); return; }
   const assignedNow = getAssigned(record);
   if (tables !== assignedNow.length && assignedNow.length) { alert(`Este participante ya tiene ${assignedNow.length} tabla(s) asignada(s). Para evitar inconsistencias, la cantidad debe coincidir con sus tablas.`); return; }
-  await recordsCollection.doc(record.id).update({name, whatsapp, tablesCount: tables, totalPrice: tables * PRICE_PER_TABLE});
-  record.name=name; record.whatsapp=whatsapp; record.tablesCount=tables; record.totalPrice=tables*PRICE_PER_TABLE;
-  closeEditModal(); renderAdminTable();
+
+  // Conserva el valor normal del registro para poder restaurarlo si se desmarca GRATIS.
+  // Solo se actualiza el documento de este participante; no se modifican tablas ni inventario.
+  const previousRegularTotal = Number.isFinite(Number(record.regularTotalPrice))
+    ? Number(record.regularTotalPrice)
+    : (Number(record.totalPrice) || (Number(record.tablesCount) || tables) * PRICE_PER_TABLE);
+  const regularTotalPrice = isFreeRecord
+    ? (record.isFreeRecord === true ? previousRegularTotal : (Number(record.totalPrice) || tables * PRICE_PER_TABLE))
+    : previousRegularTotal;
+  const totalPrice = isFreeRecord ? 0 : regularTotalPrice;
+
+  const updateData = {
+    name,
+    whatsapp,
+    tablesCount: tables,
+    totalPrice,
+    isFreeRecord,
+    regularTotalPrice
+  };
+
+  try {
+    await recordsCollection.doc(record.id).update(updateData);
+    Object.assign(record, updateData);
+    closeEditModal();
+    renderAdminTable();
+  } catch (error) {
+    console.error('No se pudo actualizar el registro:', error);
+    alert('No se pudo guardar el cambio en Firebase. El registro permanece sin cambios; intenta nuevamente.');
+  }
 }
 
 function calculateTotal() {
@@ -1348,59 +1450,63 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeTablePreview();
 });
 
+function getAvailableClientTableCodes() {
+  const codes = [];
+  for (let n = publicTableStart; n <= publicTableEnd; n++) {
+    const code = normalizeTableCode(n);
+    // Las tablas ocupadas se excluyen solo de la vista pública.
+    // Su estado y sus documentos en Firebase no se modifican.
+    if (!cachedOccupiedTables[code]) codes.push(code);
+  }
+  return codes;
+}
+
 function renderClientTableGrid() {
   const grid = document.getElementById('client-table-grid');
   if (!grid) return;
 
-  const totalTables = Math.max(0, publicTableEnd - publicTableStart + 1);
-  const totalPages = Math.max(1, Math.ceil(totalTables / CLIENT_TABLES_PER_PAGE));
+  const availableCodes = getAvailableClientTableCodes();
+  const totalAvailable = availableCodes.length;
+  const totalPages = Math.max(1, Math.ceil(totalAvailable / CLIENT_TABLES_PER_PAGE));
   clientTablePage = Math.min(Math.max(0, clientTablePage), totalPages - 1);
 
-  const firstNumber = publicTableStart + clientTablePage * CLIENT_TABLES_PER_PAGE;
-  const lastNumber = Math.min(publicTableEnd, firstNumber + CLIENT_TABLES_PER_PAGE - 1);
-  const codes = [];
+  const startIndex = clientTablePage * CLIENT_TABLES_PER_PAGE;
+  const codes = availableCodes.slice(startIndex, startIndex + CLIENT_TABLES_PER_PAGE);
 
-  for (let n = firstNumber; n <= lastNumber; n++) {
-    codes.push(normalizeTableCode(n));
-  }
-
-  grid.innerHTML = codes.map(code => {
-    const occupied = Boolean(cachedOccupiedTables[code]);
+  grid.innerHTML = codes.length ? codes.map(code => {
     const selected = selectedClientTables.has(code);
-    const cls = occupied
-      ? 'bg-slate-200 text-slate-400 border-slate-300'
-      : selected
-        ? 'bg-indigo-700 text-white border-indigo-900'
-        : 'bg-white text-slate-800 border-slate-300 hover:bg-indigo-50 hover:border-indigo-500';
-    const stateLabel = occupied ? 'Tabla ocupada' : selected ? 'Seleccionada' : 'Disponible';
+    const cls = selected
+      ? 'bg-indigo-700 text-white border-indigo-900'
+      : 'bg-white text-slate-800 border-slate-300 hover:bg-indigo-50 hover:border-indigo-500';
+    const stateLabel = selected ? 'Seleccionada' : 'Disponible';
     return `<div class="min-w-0 overflow-hidden rounded-lg border-2 ${cls} text-center shadow-sm">
-      <button type="button" ${occupied ? 'disabled' : ''} onclick="toggleClientTable('${code}')"
-        class="block w-full min-h-[42px] px-1 py-1 text-sm sm:text-base font-black ${occupied ? 'cursor-not-allowed' : 'cursor-pointer'}"
-        title="${stateLabel}" aria-label="${stateLabel}: ${code}">${code}${occupied ? ' 🔒' : selected ? ' ✓' : ''}</button>
+      <button type="button" onclick="toggleClientTable('${code}')"
+        class="block w-full min-h-[42px] px-1 py-1 text-sm sm:text-base font-black cursor-pointer"
+        title="${stateLabel}" aria-label="${stateLabel}: ${code}">${code}${selected ? ' ✓' : ''}</button>
       <button type="button" onclick="openTablePreview('${code}')"
         class="block w-full border-t-2 border-indigo-300 bg-indigo-700 px-1 py-1.5 text-[10px] sm:text-xs font-extrabold leading-tight text-white hover:bg-indigo-800 active:bg-indigo-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-300"
         aria-label="Ver tabla ${code}">Ver tabla</button>
     </div>`;
-  }).join('');
+  }).join('') : '<p class="col-span-full rounded-lg bg-amber-50 border border-amber-200 p-4 text-center text-sm font-bold text-amber-900">En este momento no hay tablas disponibles para seleccionar.</p>';
 
   const previousButton = document.getElementById('client-table-prev');
   const nextButton = document.getElementById('client-table-next');
   const totalHint = document.getElementById('client-table-total-hint');
 
-  if (previousButton) previousButton.disabled = clientTablePage === 0;
-  if (nextButton) nextButton.disabled = clientTablePage >= totalPages - 1;
+  if (previousButton) previousButton.disabled = clientTablePage === 0 || totalAvailable === 0;
+  if (nextButton) nextButton.disabled = clientTablePage >= totalPages - 1 || totalAvailable === 0;
   if (totalHint) {
-    totalHint.textContent = totalTables > CLIENT_TABLES_PER_PAGE
-      ? `Total de tablas habilitadas: ${totalTables}. Presiona «Siguiente» para ver las demás.`
-      : `Total de tablas habilitadas: ${totalTables}.`;
+    totalHint.textContent = totalAvailable > CLIENT_TABLES_PER_PAGE
+      ? `Tablas disponibles: ${totalAvailable}. Página ${clientTablePage + 1} de ${totalPages}.`
+      : `Tablas disponibles: ${totalAvailable}.`;
   }
 
   updateClientSelectionStatus();
 }
 
 function changeClientTablePage(direction) {
-  const totalTables = Math.max(0, publicTableEnd - publicTableStart + 1);
-  const totalPages = Math.max(1, Math.ceil(totalTables / CLIENT_TABLES_PER_PAGE));
+  const totalAvailable = getAvailableClientTableCodes().length;
+  const totalPages = Math.max(1, Math.ceil(totalAvailable / CLIENT_TABLES_PER_PAGE));
   const nextPage = clientTablePage + Number(direction || 0);
 
   if (nextPage < 0 || nextPage >= totalPages) return;
@@ -1432,20 +1538,20 @@ function updateClientSelectionStatus() {
     message.className = 'text-sm font-bold text-amber-800';
     button.disabled = true;
     button.textContent = 'Primero indica cuántas tablas vas a comprar';
-    button.className = 'w-full bg-slate-400 text-white font-black text-lg py-4 px-6 rounded-xl shadow-lg';
+    button.className = 'client-floating-submit bg-slate-400';
   } else if (count < requestedTableCount) {
     const missing = requestedTableCount - count;
     message.textContent = `Te ${missing === 1 ? 'falta' : 'faltan'} ${missing} tabla(s) por seleccionar.`;
     message.className = 'text-sm font-bold text-amber-800';
     button.disabled = true;
     button.textContent = `Te faltan ${missing} tabla(s)`;
-    button.className = 'w-full bg-slate-400 text-white font-black text-lg py-4 px-6 rounded-xl shadow-lg';
+    button.className = 'client-floating-submit bg-slate-400';
   } else {
     message.textContent = `✅ Seleccionaste exactamente ${requestedTableCount} tabla(s). Ya puedes confirmar tu registro.`;
     message.className = 'text-sm font-bold text-emerald-800';
     button.disabled = false;
     button.textContent = 'CONFIRMAR MI REGISTRO';
-    button.className = 'w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-lg py-4 px-6 rounded-xl shadow-lg';
+    button.className = 'client-floating-submit bg-emerald-600 hover:bg-emerald-700';
   }
 }
 
@@ -1747,7 +1853,8 @@ function escapeHtml(value) {
 
 function updateMoneyCounter() {
   const total = localRecords.reduce((sum, record) => {
-    return sum + (Number(record.totalPrice) || 0);
+    // Los registros marcados como GRATIS no aportan dinero al recaudo.
+    return sum + (record.isFreeRecord === true ? 0 : (Number(record.totalPrice) || 0));
   }, 0);
   const totalTables = localRecords.reduce((sum, record) => {
     return sum + (Number(record.tablesCount) || 0);
@@ -1832,7 +1939,7 @@ function renderAdminTable() {
         <td class="p-4 text-center font-black text-slate-700">${localRecords.length - index}</td>
         <td class="p-2 text-center">${accountingStatus}</td>
         <td class="p-4 text-sm font-semibold">${escapeHtml(record.date || '')}</td>
-        <td class="p-4 font-bold">${escapeHtml(record.name || '')}</td>
+        <td class="p-4 font-bold">${escapeHtml(record.name || '')}${record.isFreeRecord === true ? '<div class="mt-1"><span class="inline-block rounded-full bg-amber-100 text-amber-900 border border-amber-300 px-2 py-1 text-[10px] font-black">REGISTRO GRATIS · ' + (Number(record.tablesCount) || getAssigned(record).length) + ' TABLAS</span></div>' : ''}</td>
         <td class="p-4">${escapeHtml(record.neighborhood || '')}</td>
         <td class="p-4">
           <a href="${waWebUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center space-x-1 text-emerald-700 hover:text-emerald-900 hover:underline font-bold">
@@ -1841,7 +1948,7 @@ function renderAdminTable() {
         </td>
         <td class="p-4 text-center font-black text-indigo-700 text-lg">${Number(record.tablesCount) || 0}</td>
         <td class="p-2 text-center">${getAssigned(record).length ? getAssigned(record).map(code => `<span class="inline-block m-1 px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-black">${escapeHtml(code)}</span>`).join('') : '<span class="text-slate-400">Sin tablas</span>'}</td>
-        <td class="p-4 text-center font-black text-emerald-800 text-lg">$${(Number(record.totalPrice) || 0).toLocaleString('es-CO')}</td>
+        <td class="p-4 text-center font-black text-emerald-800 text-lg">${record.isFreeRecord === true ? '<span class="inline-block rounded-full bg-amber-100 text-amber-900 border border-amber-300 px-3 py-1 text-xs font-black">GRATIS</span><div class="mt-1 text-sm">$0</div>' : '$' + (Number(record.totalPrice) || 0).toLocaleString('es-CO')}</td>
         <td class="p-4 text-center">
           ${receipt ? `<button type="button" onclick="viewReceipt(${index})" class="inline-block bg-indigo-100 hover:bg-indigo-200 text-indigo-900 px-4 py-2 rounded-xl text-sm font-bold transition shadow-sm">Ver Comprobante</button>` : '<span class="text-slate-400">Sin comprobante</span>'}
         </td>
