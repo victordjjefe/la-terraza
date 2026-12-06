@@ -295,10 +295,10 @@
                         <div class="space-y-2">
                             <label class="block text-base font-extrabold text-slate-800">Sube aquí tu comprobante de pago</label>
                             <div class="flex flex-col items-center gap-2">
-                                <label for="receipt-file" class="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-indigo-600 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-black shadow cursor-pointer text-center">
-                                    <span class="text-lg">📤</span>
-                                    <span>PRESIONA AQUÍ PARA SUBIR EL COMPROBANTE</span>
-                                </label>
+                                <button type="button" id="receipt-upload-trigger" onclick="openReceiptPicker()" aria-disabled="true" class="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-slate-300 bg-slate-200 text-slate-500 text-sm font-black shadow cursor-pointer text-center">
+                                    <span class="text-lg">🔒</span>
+                                    <span>PRIMERO SELECCIONA LA CANTIDAD DE TABLAS</span>
+                                </button>
                                 <span class="text-xs text-indigo-700">Solo imágenes JPG o PNG</span>
                             </div>
                             <input type="file" id="receipt-file" accept="image/jpeg,image/png" class="hidden">
@@ -904,6 +904,18 @@ function calculateTotal() {
   const quantityWarning = document.getElementById('quantity-required-message');
   if (quantityWarning && count > 0) quantityWarning.classList.add('hidden');
 
+  const receiptTrigger = document.getElementById('receipt-upload-trigger');
+  if (receiptTrigger) {
+    const ready = count > 0;
+    receiptTrigger.setAttribute('aria-disabled', ready ? 'false' : 'true');
+    receiptTrigger.className = ready
+      ? 'inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-indigo-600 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-black shadow cursor-pointer text-center'
+      : 'inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-slate-300 bg-slate-200 text-slate-500 text-sm font-black shadow cursor-pointer text-center';
+    receiptTrigger.innerHTML = ready
+      ? '<span class="text-lg">📤</span><span>PRESIONA AQUÍ PARA SUBIR EL COMPROBANTE</span>'
+      : '<span class="text-lg">🔒</span><span>PRIMERO SELECCIONA LA CANTIDAD DE TABLAS</span>';
+  }
+
   const total = count * PRICE_PER_TABLE;
   const formatted = '$' + total.toLocaleString('es-CO');
   const totalEl = document.getElementById('total-price-display');
@@ -1293,6 +1305,20 @@ async function loadPublicTableConfig() {
     console.error('No se pudo cargar la configuración pública:', error);
     actualizarEstadoConsultor();
   }
+}
+
+function openReceiptPicker() {
+  const quantity = Number.parseInt(document.getElementById('tables-count')?.value, 10) || 0;
+  if (quantity < 1) {
+    const warning = document.getElementById('quantity-required-message');
+    if (warning) warning.classList.remove('hidden');
+    const quantityInput = document.getElementById('tables-count');
+    const quantitySection = quantityInput?.closest('.rounded-2xl');
+    quantitySection?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    quantityInput?.focus({ preventScroll: true });
+    return;
+  }
+  document.getElementById('receipt-file')?.click();
 }
 
 function setReceiptUploadStatus(message, ok=false) {
