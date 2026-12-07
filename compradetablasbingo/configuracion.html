@@ -1338,10 +1338,18 @@
         document.getElementById('cfg-id-bingo-display').textContent = idBingoActual;
       }
 
+      const tokenAnterior = String(configEventoExportacion?.idBingo || '') === idBingoActual
+        ? String(configEventoExportacion?.eventToken || '')
+        : '';
+      const eventToken = tokenAnterior || (window.crypto?.randomUUID
+        ? window.crypto.randomUUID()
+        : 'evt_' + Date.now() + '_' + Math.random().toString(36).slice(2));
       const configGuardada = {
         nombre: "LA TERRAZA BINGO",
         idBingo: idBingoActual,
         enabled: true,
+        estadoEvento: 'ACTIVO',
+        eventToken,
         fecha: fecha,
         hora: hora,
         valor: valor,
@@ -2160,6 +2168,20 @@ function seleccionarFormaPago(order){
     btnCerrar.textContent = "Cerrando bingo...";
 
     try {
+      // BLOQUEO ATÓMICO DEL EVENTO: todas las reservas y compras públicas y
+      // manuales validan este mismo documento dentro de sus transacciones.
+      // Al cambiarlo a CERRANDO, Firestore fuerza a reintentar las operaciones
+      // concurrentes; al reintentarse, estas deben rechazarse.
+      const eventRef = doc(db, 'configuracion', 'evento');
+      const eventSnapBeforeClose = await getDocFromServer(eventRef);
+      if (eventSnapBeforeClose.exists()) {
+        await updateDoc(eventRef, {
+          estadoEvento: 'CERRANDO',
+          enabled: false,
+          cierreIniciadoAt: new Date().toISOString()
+        });
+      }
+
       // Borrar una colección en bloques y ESPERAR la confirmación de Firebase
       // antes de continuar con el siguiente bloque.
       async function borrarSnapshotEnBloques(snapshot) {
@@ -2376,6 +2398,14 @@ function seleccionarFormaPago(order){
     const shardRef = tableShardRef(code);
     const until = Date.now() + MANUAL_RESERVATION_MINUTES * 60 * 1000;
     return runTransaction(db, async transaction => {
+      const eventSnap = await transaction.get(doc(db, 'configuracion', 'evento'));
+      const eventData = eventSnap.exists() ? eventSnap.data() : null;
+      const expectedId = String(configEventoExportacion?.idBingo || document.getElementById('cfg-id-bingo')?.value || '');
+      if (!eventData || eventData.estadoEvento === 'CERRANDO' || eventData.enabled === false ||
+          (expectedId && String(eventData.idBingo || '') !== expectedId) ||
+          (configEventoExportacion?.eventToken && eventData.eventToken !== configEventoExportacion.eventToken)) {
+        throw new Error('El bingo está cerrado o la configuración cambió. Actualiza el panel.');
+      }
       const snap = await transaction.get(shardRef);
       const occupied = snap.exists() ? { ...(snap.data()?.occupied || {}) } : {};
       const data = obtenerOcupacionPorCodigo(occupied, code);
@@ -2538,6 +2568,14 @@ function seleccionarFormaPago(order){
       const clientIndexRef = doc(db, 'clientes', telefono);
 
       const orderId = await runTransaction(db, async transaction => {
+        const eventSnap = await transaction.get(doc(db, 'configuracion', 'evento'));
+        const eventData = eventSnap.exists() ? eventSnap.data() : null;
+        const expectedId = String(configEventoExportacion?.idBingo || '');
+        if (!eventData || eventData.estadoEvento === 'CERRANDO' || eventData.enabled === false ||
+            (expectedId && String(eventData.idBingo || '') !== expectedId) ||
+            (configEventoExportacion?.eventToken && eventData.eventToken !== configEventoExportacion.eventToken)) {
+          throw new Error('El bingo está cerrado o la configuración cambió. No se puede registrar la venta.');
+        }
         const counterSnap = await transaction.get(counterRef);
         const clientSnap = await transaction.get(clientIndexRef);
         const shardIds = [...new Set(tablas.map(tableShardId))];
@@ -2747,7 +2785,7 @@ Hola ${nombre}! 👋
     const candidatos = tablasSnap.docs.filter(docSnap =>
       Object.values(docSnap.data()?.occupied || {}).some(tabla =>
         String(tabla.status || '').toUpperCase() === 'RESERVADA' &&
-        tabla.reservedUntil && Number(tabla.reservedUntil) <= ahora
+        (!Number(tabla.reservedUntil) || Number(tabla.reservedUntil) <= ahora)
       )
     );
 
@@ -2760,7 +2798,7 @@ Hola ${nombre}! 👋
         Object.entries(occupied).forEach(([code, tabla]) => {
           if (
             String(tabla.status || '').toUpperCase() === 'RESERVADA' &&
-            tabla.reservedUntil && Number(tabla.reservedUntil) <= Date.now()
+            (!Number(tabla.reservedUntil) || Number(tabla.reservedUntil) <= Date.now())
           ) {
             delete occupied[code];
             cambios++;
@@ -2900,8 +2938,11 @@ Hola ${nombre}! 👋
 
       // Una sola lectura de los lotes del rango; el mismo resultado sirve para
       // limpiar reservas vencidas y detectar tablas huérfanas.
-      const tablasSnap = await readInventoryShardsForConfiguredRange();
+      let tablasSnap = await readInventoryShardsForConfiguredRange();
       await limpiarReservasVencidasAdministrador(tablasSnap);
+      // La limpieza modifica Firebase; no se debe analizar el snapshot anterior,
+      // porque podría seguir mostrando reservas que ya fueron eliminadas.
+      tablasSnap = await readInventoryShardsForConfiguredRange();
 
       const tablasConPedido = new Set();
       allOrders.forEach(pedido => {
