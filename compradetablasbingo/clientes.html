@@ -1217,6 +1217,29 @@
   }
 
   let config = null;
+  const EVENT_CONFIG_REF = doc(db, 'configuracion', 'evento');
+
+  // Toda escritura de reserva/compra valida el evento directamente dentro de
+  // la misma transacción. El bloqueo CERRANDO invalida también operaciones
+  // antiguas que sigan ejecutándose en pestañas suspendidas o caché.
+  async function validarEventoActivoEnTransaccion(transaction) {
+    const snap = await transaction.get(EVENT_CONFIG_REF);
+    if (!snap.exists()) throw new Error('El bingo está cerrado o todavía no está configurado.');
+    const actual = snap.data() || {};
+    const idEsperado = String(config?.idBingo || '');
+    const idActual = String(actual.idBingo || '');
+    if (actual.estadoEvento === 'CERRANDO' || actual.enabled === false) {
+      throw new Error('El bingo está cerrado. No se permiten nuevas reservas ni compras.');
+    }
+    if (!idActual || (idEsperado && idActual !== idEsperado)) {
+      throw new Error('La configuración del bingo cambió. Actualiza la página para continuar.');
+    }
+    if (config?.eventToken && actual.eventToken !== config.eventToken) {
+      throw new Error('Esta página pertenece a un bingo anterior. Actualízala para continuar.');
+    }
+    return actual;
+  }
+
   let selectedTables = [];
   let proofFile = null;
   let proofPreviewUrl = null;
@@ -1755,6 +1778,37 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
 
       const configAnterior = config;
       config = docSnap.data();
+
+      // Nunca trasladar selecciones/reservas locales de un bingo a otro,
+      // aunque el navegador conserve la pestaña o el almacenamiento local.
+      if (configAnterior && (
+          String(configAnterior.idBingo || '') !== String(config.idBingo || '') ||
+          (configAnterior.eventToken && config.eventToken && configAnterior.eventToken !== config.eventToken)
+      )) {
+        selectedTables = [];
+        clearInterval(timerInterval);
+        timerInterval = null;
+        reservationEndTime = null;
+        clearLocalReservation();
+        pageAvailabilityCache.clear();
+        inventoryCache.clear();
+        allTablesData = [];
+        document.getElementById('reservation-timer-box')?.classList.add('hidden');
+        updateSummary();
+      }
+
+      if (config.estadoEvento === 'CERRANDO' || config.enabled === false) {
+        document.getElementById('enabled-screen').classList.add('hidden');
+        document.getElementById('disabled-screen').classList.remove('hidden');
+        document.getElementById('disabled-message-title').textContent = 'BINGO CERRADO';
+        document.getElementById('disabled-message-body').textContent = 'El periodo de compra ha finalizado. No se pueden reservar ni comprar tablas.';
+        mostrarBuscadorEnEspera(false);
+        selectedTables = [];
+        clearInterval(timerInterval);
+        reservationEndTime = null;
+        clearLocalReservation();
+        return;
+      }
 
       // Si el administrador cambia el rango mientras esta pantalla está abierta,
       // reconstruimos los botones desde la configuración, sin leer toda la colección.
@@ -2597,6 +2651,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       renderTables();
 
       const success = await runTransaction(db, async (transaction) => {
+        await validarEventoActivoEnTransaccion(transaction);
         const shardRef = tableShardRef(code);
         const shardSnap = await transaction.get(shardRef);
         const occupied = shardSnap.exists() ? { ...(shardSnap.data()?.occupied || {}) } : {};
@@ -3656,6 +3711,7 @@ function startReservationTimer() {
       }
 
       const orderId = await conTiempoLimite(runTransaction(db, async (transaction) => {
+        await validarEventoActivoEnTransaccion(transaction);
         const counterSnap = await transaction.get(counterRef);
 
         let nextNumber = 1;
