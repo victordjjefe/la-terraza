@@ -1785,8 +1785,56 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
   }
 
   function listenConfig() {
+    // Caché local de datos generales del bingo: permite pintar fecha, hora y valor
+    // inmediatamente. Firebase sigue verificando cambios en el documento de evento.
+    const CONFIG_CACHE_KEY = 'terraza_bingo_config_cache_v1';
+    const pintarDatosGeneralesDesdeCache = (datos) => {
+      if (!datos || typeof datos !== 'object') return;
+      const fecha = datos.fecha || '--';
+      let fechaTexto = '--';
+      try {
+        if (fecha.includes('-')) {
+          const [y, m, d] = fecha.split('-').map(Number);
+          fechaTexto = new Date(y, m - 1, d).toLocaleDateString('es-CO', {
+            weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+          }).toUpperCase();
+        } else if (fecha.includes('/')) {
+          const [d, m, y] = fecha.split('/').map(Number);
+          fechaTexto = new Date(y, m - 1, d).toLocaleDateString('es-CO', {
+            weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+          }).toUpperCase();
+        }
+      } catch (_) {}
+      let horaTexto = datos.hora || '--';
+      if (datos.hora) {
+        const partes = String(datos.hora).split(':');
+        if (partes.length >= 2) {
+          let h = Number(partes[0]);
+          const periodo = h >= 12 ? 'PM' : 'AM';
+          h = h % 12 || 12;
+          horaTexto = `${h}:${partes[1]} ${periodo}`;
+        }
+      }
+      const fechaEl = document.getElementById('info-fecha');
+      const horaEl = document.getElementById('info-hora');
+      const valorEl = document.getElementById('info-valor');
+      if (fechaEl) fechaEl.textContent = fechaTexto;
+      if (horaEl) horaEl.textContent = horaTexto;
+      if (valorEl) valorEl.textContent = Number(datos.valor || 0).toLocaleString();
+    };
+    try {
+      const guardada = localStorage.getItem(CONFIG_CACHE_KEY);
+      if (guardada) {
+        const copia = JSON.parse(guardada);
+        if (copia && copia.data) pintarDatosGeneralesDesdeCache(copia.data);
+      }
+    } catch (error) {
+      console.warn('No se pudo leer la caché de configuración:', error);
+    }
+
     onSnapshot(doc(db, 'configuracion', 'evento'), (docSnap) => {
       if (!docSnap.exists()) {
+        try { localStorage.removeItem(CONFIG_CACHE_KEY); } catch (_) {}
         document.getElementById('enabled-screen').classList.add('hidden');
         document.getElementById('disabled-screen').classList.remove('hidden');
         document.getElementById('disabled-message-title').textContent = "SIN CONFIGURACIÓN";
@@ -1797,6 +1845,17 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
 
       const configAnterior = config;
       config = docSnap.data();
+      try {
+        localStorage.setItem(CONFIG_CACHE_KEY, JSON.stringify({
+          data: config,
+          cachedAt: Date.now(),
+          idBingo: String(config.idBingo || ''),
+          eventToken: String(config.eventToken || '')
+        }));
+      } catch (error) {
+        console.warn('No se pudo guardar la caché de configuración:', error);
+      }
+      pintarDatosGeneralesDesdeCache(config);
 
       // Nunca trasladar selecciones/reservas locales de un bingo a otro,
       // aunque el navegador conserve la pestaña o el almacenamiento local.
