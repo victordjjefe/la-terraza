@@ -290,7 +290,7 @@
 #floating-purchase-buttons button{min-width:132px;flex:1;box-shadow:0 2px 8px rgba(15,23,42,.12)}
 #floating-purchase-actions button:disabled{opacity:.82;cursor:wait;filter:saturate(.75)}
 #btn-finish-order:disabled{opacity:.82;cursor:wait}
-@media(max-width:600px){#floating-purchase-actions{left:10px;right:10px;bottom:10px;width:auto;padding:8px;gap:7px}#floating-purchase-buttons{gap:8px}#floating-purchase-buttons button{min-width:0;flex:1;padding:12px 8px;font-size:.9rem}body.has-floating-purchase-actions{padding-bottom:var(--floating-purchase-panel-space,170px)}}
+@media(max-width:600px){#floating-purchase-actions{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom, 0px));width:auto;padding:8px;gap:7px}#floating-purchase-buttons{gap:8px}#floating-purchase-buttons button{min-width:0;flex:1;padding:12px 8px;font-size:.9rem}body.has-floating-purchase-actions{padding-bottom:var(--floating-purchase-panel-space,170px)}}
 </style>
 
 <style>
@@ -2467,8 +2467,9 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
     if (acciones) acciones.classList.add('hidden');
     // Al autorizar la compra, actualizamos los botones ya renderizados sin releer Firebase.
     if (inventarioCompraCargado) renderTables();
-    // Las acciones flotantes conservan su comportamiento original durante la compra.
-    const mostrarAccionesFlotantes = etapa !== 'payment';
+    // El panel inferior solo aparece cuando el comprador ha seleccionado
+    // al menos una tabla. Completar los datos personales no debe mostrarlo.
+    const mostrarAccionesFlotantes = selectedTables.length > 0;
     const floatingActions = document.getElementById('floating-purchase-actions');
     if (floatingActions) floatingActions.classList.toggle('visible', mostrarAccionesFlotantes);
     actualizarEspacioPanelFlotante();
@@ -2830,7 +2831,9 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
   function updateSummary() {
     renderFloatingSelectedSummary();
     document.getElementById('btn-finish-order').disabled = false;
-    const mostrarAcciones = purchaseStage !== 'payment';
+    // Mostrar el panel únicamente desde la primera tabla seleccionada.
+    // Al quitar la última tabla, los botones desaparecen nuevamente.
+    const mostrarAcciones = selectedTables.length > 0;
     const acciones = document.getElementById('action-buttons-container');
     const flotantes = document.getElementById('floating-purchase-actions');
     if (acciones) acciones.classList.add('hidden');
