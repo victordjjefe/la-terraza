@@ -140,7 +140,6 @@
 
     .summary-box { background: #f8fafc; border-radius: var(--radius-sm); padding: 14px; font-size: 1rem; }
     .summary-row { display: flex; justify-content: space-between; margin-bottom: 8px; }
-    .summary-total { font-weight: 700; font-size: 1.2rem; color: var(--primary); border-top: 1px solid var(--border-color); padding-top: 8px; margin-top: 8px; }
 
     .form-group { margin-bottom: 14px; }
     .form-group label { display: block; font-size: 0.9rem; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; }
@@ -279,13 +278,19 @@
           margin-bottom:14px !important;
         }
         
-/* Acciones de compra siempre visibles mientras se eligen tablas */
-#floating-purchase-actions{position:fixed;z-index:9998;right:18px;bottom:18px;display:none;gap:10px;align-items:center;padding:10px;background:rgba(255,255,255,.96);border:1px solid var(--border-color);border-radius:14px;box-shadow:0 8px 28px rgba(15,23,42,.22);backdrop-filter:blur(8px)}
-#floating-purchase-actions button{min-width:132px;box-shadow:0 2px 8px rgba(15,23,42,.12)}
+/* Panel flotante compacto: resumen arriba y botones en su posición original abajo. */
+#floating-purchase-actions{position:fixed;z-index:9998;right:18px;bottom:18px;width:min(92vw,390px);display:none;flex-direction:column;gap:8px;align-items:stretch;padding:10px;background:rgba(255,255,255,.97);border:1px solid var(--border-color);border-radius:16px;box-shadow:0 8px 28px rgba(15,23,42,.22);backdrop-filter:blur(8px)}
+#floating-purchase-actions.visible{display:flex}
+#floating-selected-summary{display:none;flex-direction:column;gap:6px;min-width:0}
+#floating-selected-summary-header{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.78rem;font-weight:800;color:var(--primary)}
+#floating-selected-count{flex:0 0 auto;padding:2px 7px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:.72rem;font-weight:800}
+#floating-selected-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
+.floating-selected-chip{display:inline-flex;align-items:center;justify-content:center;padding:4px 7px;border:1px solid #dbe3ed;border-radius:7px;background:#f8fafc;color:#0f172a;font-size:.72rem;font-weight:800;line-height:1.15;white-space:nowrap}
+#floating-purchase-buttons{display:flex;align-items:center;gap:10px;width:100%}
+#floating-purchase-buttons button{min-width:132px;flex:1;box-shadow:0 2px 8px rgba(15,23,42,.12)}
 #floating-purchase-actions button:disabled{opacity:.82;cursor:wait;filter:saturate(.75)}
 #btn-finish-order:disabled{opacity:.82;cursor:wait}
-#floating-purchase-actions.visible{display:flex}
-@media(max-width:600px){#floating-purchase-actions{left:10px;right:10px;bottom:10px;justify-content:stretch;padding:8px;gap:8px}#floating-purchase-actions button{min-width:0;flex:1;padding:12px 8px;font-size:.9rem}body.has-floating-purchase-actions{padding-bottom:82px}}
+@media(max-width:600px){#floating-purchase-actions{left:10px;right:10px;bottom:10px;width:auto;padding:8px;gap:7px}#floating-purchase-buttons{gap:8px}#floating-purchase-buttons button{min-width:0;flex:1;padding:12px 8px;font-size:.9rem}body.has-floating-purchase-actions{padding-bottom:var(--floating-purchase-panel-space,170px)}}
 </style>
 
 <style>
@@ -963,20 +968,6 @@
         </div>
         <div id="tables-pagination" class="tables-pagination hidden" aria-label="Páginas de tablas"></div>
         
-        <div class="summary-box" style="margin-top: 14px;">
-          <div class="summary-row">
-            <span>Tablas seleccionadas:</span>
-            <span id="summary-tables" style="font-weight: 700;">Ninguna</span>
-          </div>
-          <div class="summary-row">
-            <span>Cantidad:</span>
-            <span id="summary-qty">0</span>
-          </div>
-          <div class="summary-row summary-total">
-            <span>Total:</span>
-            <span id="summary-total">$0</span>
-          </div>
-        </div>
       </div>
 
       <div class="card hidden" id="card-buyer-section">
@@ -1035,9 +1026,18 @@
     </main>
 
     <div id="purchase-processing-backdrop" aria-hidden="true"></div>
-    <div id="floating-purchase-actions" aria-label="Acciones de compra">
-      <button type="button" class="btn btn-danger" id="btn-floating-cancel">Cancelar</button>
-      <button type="button" class="btn btn-success" id="btn-floating-finish">Registrar compra</button>
+    <div id="floating-purchase-actions" aria-label="Resumen y acciones de compra">
+      <div id="floating-selected-summary" aria-live="polite">
+        <div id="floating-selected-summary-header">
+          <span>Tablas seleccionadas</span>
+          <span id="floating-selected-count">0</span>
+        </div>
+        <div id="floating-selected-list"></div>
+      </div>
+      <div id="floating-purchase-buttons">
+        <button type="button" class="btn btn-danger" id="btn-floating-cancel">Cancelar</button>
+        <button type="button" class="btn btn-success" id="btn-floating-finish">Registrar compra</button>
+      </div>
     </div>
 
     <!-- MENSAJE DE ÉXITO EXCLUSIVO (OCULTA TODO LO DEMÁS AL REGISTRAR) -->
@@ -1229,11 +1229,24 @@
     pageAvailabilityCache.clear();
   }
 
-  let myClientId = localStorage.getItem('ltb_client_id');
-  if (!myClientId) {
+  // Identificador por pestaña/sesión: no se comparte entre visitas o pestañas
+  // como ocurría con localStorage. Se conserva solo al recargar la misma pestaña.
+  const CLIENT_SESSION_KEY = 'ltb_client_id_session';
+  let myClientId = '';
+  try {
+    myClientId = sessionStorage.getItem(CLIENT_SESSION_KEY) || '';
+    if (!myClientId) {
+      myClientId = 'cli_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
+      sessionStorage.setItem(CLIENT_SESSION_KEY, myClientId);
+    }
+  } catch (error) {
     myClientId = 'cli_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
-    localStorage.setItem('ltb_client_id', myClientId);
   }
+  // Retira los identificadores y selecciones persistentes de versiones anteriores.
+  try {
+    localStorage.removeItem('ltb_client_id');
+    clearLocalReservation();
+  } catch (error) { /* El almacenamiento local no es necesario para la selección. */ }
 
   let config = null;
   const EVENT_CONFIG_REF = doc(db, 'configuracion', 'evento');
@@ -1289,16 +1302,10 @@
   let allTablesData = [];
   let registroEnCurso = false;
 
-  function saveLocalReservation() {
-    localStorage.setItem('ltb_current_reservation', JSON.stringify({
-      clientId: myClientId,
-      tables: selectedTables,
-      savedAt: Date.now()
-    }));
-  }
-
   function clearLocalReservation() {
-    localStorage.removeItem('ltb_current_reservation');
+    // Limpia cualquier selección persistida por versiones anteriores.
+    try { sessionStorage.removeItem('ltb_current_reservation'); } catch (error) {}
+    try { localStorage.removeItem('ltb_current_reservation'); } catch (error) {}
   }
 
   const HOLD_TIME_MINUTES = 3;
@@ -2156,19 +2163,8 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       const loader = document.getElementById('initial-loader');
       if (loader) { loader.style.display = 'none'; loader.classList.remove('error', 'is-hiding'); }
 
-      // Solo se consulta la reserva previa si este navegador realmente tenía
-      // una selección guardada; los visitantes que solo consultan no generan lecturas.
-      let hayReservaLocal = false;
-      try {
-        const guardada = JSON.parse(localStorage.getItem('ltb_current_reservation') || 'null');
-        hayReservaLocal = Boolean(guardada && guardada.clientId === myClientId &&
-          Array.isArray(guardada.tables) && guardada.tables.length > 0);
-      } catch (e) { /* Un dato local inválido no impide consultar ni comprar. */ }
-      if (hayReservaLocal) {
-        recuperarTiempoReservaPropia().catch(e => {
-          console.error('No fue posible recuperar la reserva previa:', e);
-        });
-      }
+      // Cada visita comienza con selección vacía. No se recuperan reservas
+      // anteriores desde Firebase ni se agregan tablas automáticamente al pedido.
     } catch (error) {
       console.error('No fue posible preparar el rango de tablas:', error);
     }
@@ -2208,10 +2204,17 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
     window.scrollTo(0, 0);
 
     if (event.persisted) {
-      // Al volver con Atrás/Adelante, ocultamos de nuevo el bloque de compra y
-      // dejamos la lectura del inventario pendiente hasta alcanzar el final real.
-      // Se conservan los datos escritos, el comprobante validado y las reservas propias.
+      // Volver a la página desde Atrás/Adelante inicia una selección nueva.
+      // Las reservas anteriores no se vuelven a marcar ni se agregan al pedido.
+      clearInterval(timerInterval);
+      timerInterval = null;
+      selectedTables = [];
+      reservationEndTime = null;
+      clearLocalReservation();
+      document.getElementById('reservation-timer-box')?.classList.add('hidden');
+
       seccionesCompraActivadas = false;
+      purchaseStage = 'payment';
       inventarioCompraCargado = false;
       inventarioCompraPromise = null;
       paginaEstadosCargando = false;
@@ -2221,6 +2224,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       ultimoRefrescoDisponibilidad = 0;
       document.getElementById('card-buyer-section')?.classList.add('hidden');
       document.getElementById('card-tables-section')?.classList.add('hidden');
+      updateSummary();
       renderTables();
       configurarCargaDiferidaTablas();
     }
@@ -2467,7 +2471,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
     const mostrarAccionesFlotantes = etapa !== 'payment';
     const floatingActions = document.getElementById('floating-purchase-actions');
     if (floatingActions) floatingActions.classList.toggle('visible', mostrarAccionesFlotantes);
-    document.body.classList.toggle('has-floating-purchase-actions', mostrarAccionesFlotantes);
+    actualizarEspacioPanelFlotante();
   }
 
   function datosCompradorCompletos() {
@@ -2612,7 +2616,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
   const tableOperationsInFlight = new Set();
 
   async function toggleTableSelection(code) {
-    if (tableOperationsInFlight.has(code)) return;
+    if (registroEnCurso || tableOperationsInFlight.has(code)) return;
     tableOperationsInFlight.add(code);
 
     const index = selectedTables.indexOf(code);
@@ -2675,7 +2679,6 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
           document.getElementById('reservation-timer-box').classList.add('hidden');
         }
 
-        saveLocalReservation();
         updateSummary();
         renderTables();
 
@@ -2702,7 +2705,6 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
             startReservationTimer();
             document.getElementById('reservation-timer-box').classList.remove('hidden');
           }
-          saveLocalReservation();
           updateSummary();
           renderTables();
         }
@@ -2724,7 +2726,6 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       // Respuesta inmediata: la interfaz cambia primero y Firebase valida en segundo plano.
       // Si Firebase rechaza la tabla, se revierte la selección.
       if (!selectedTables.includes(code)) selectedTables.push(code);
-      saveLocalReservation();
       updateSummary();
       renderTables();
 
@@ -2760,6 +2761,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
         // La pantalla puede tener una copia inicial antigua. Consultamos solamente
         // ESTA tabla para actualizarla, sin volver a descargar toda la colección.
         selectedTables = selectedTables.filter(c => c !== code);
+        updateSummary();
         await refrescarTablaLocal(code);
         alert(`La tabla ${code} ya ha sido reservada o comprada por otra persona.`);
         return;
@@ -2775,7 +2777,6 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
 
       // Ahora sí inicia oficialmente el contador.
       reservationEndTime = reservationDeadline;
-      saveLocalReservation();
       startReservationTimer();
       document.getElementById('reservation-timer-box').classList.remove('hidden');
 
@@ -2784,7 +2785,6 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       // No dejamos una reserva ficticia en pantalla si Firebase no la confirmó.
       selectedTables = selectedTables.filter(c => c !== code);
       if (selectedTables.length === 0) reservationEndTime = null;
-      saveLocalReservation();
       updateSummary();
       renderTables();
     } finally {
@@ -2792,60 +2792,57 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
     }
   }
 
+  function actualizarEspacioPanelFlotante() {
+    const panel = document.getElementById('floating-purchase-actions');
+    const visible = Boolean(panel && panel.classList.contains('visible'));
+    document.body.classList.toggle('has-floating-purchase-actions', visible);
+    if (!visible) {
+      document.body.style.removeProperty('--floating-purchase-panel-space');
+      return;
+    }
+    requestAnimationFrame(() => {
+      const alto = Math.ceil(panel.getBoundingClientRect().height + 20);
+      document.body.style.setProperty('--floating-purchase-panel-space', `${alto}px`);
+    });
+  }
+
+  function renderFloatingSelectedSummary() {
+    const summary = document.getElementById('floating-selected-summary');
+    const count = document.getElementById('floating-selected-count');
+    const list = document.getElementById('floating-selected-list');
+    if (!summary || !count || !list) return;
+
+    const codes = selectedTables.map(code => String(code));
+    count.textContent = String(codes.length);
+    list.replaceChildren();
+    summary.style.display = codes.length ? 'flex' : 'none';
+
+    // Se muestran todos los números seleccionados, sin truncarlos ni resumirlos.
+    codes.forEach(code => {
+      const chip = document.createElement('span');
+      chip.className = 'floating-selected-chip';
+      chip.textContent = code;
+      list.appendChild(chip);
+    });
+    actualizarEspacioPanelFlotante();
+  }
+
   function updateSummary() {
-    const qty = selectedTables.length;
-    const total = qty * (config ? config.valor : 0);
-
-    document.getElementById('summary-tables').textContent = qty > 0 ? selectedTables.join(', ') : 'Ninguna';
-    document.getElementById('summary-qty').textContent = qty;
-    document.getElementById('summary-total').textContent = `$${total.toLocaleString()}`;
-
+    renderFloatingSelectedSummary();
     document.getElementById('btn-finish-order').disabled = false;
     const mostrarAcciones = purchaseStage !== 'payment';
     const acciones = document.getElementById('action-buttons-container');
     const flotantes = document.getElementById('floating-purchase-actions');
     if (acciones) acciones.classList.add('hidden');
     if (flotantes) flotantes.classList.toggle('visible', mostrarAcciones);
-    document.body.classList.toggle('has-floating-purchase-actions', mostrarAcciones);
+    actualizarEspacioPanelFlotante();
     const proofInput = document.getElementById('proof-file');
     if (proofInput) proofInput.required = exigeComprobante();
   }
 
+  window.addEventListener('resize', actualizarEspacioPanelFlotante);
+
   
-async function recuperarTiempoReservaPropia() {
-  try {
-    const propias = [];
-
-    const desde = Math.max(1, Number(config?.rangoDesde) || 1);
-    const hasta = Math.max(desde, Number(config?.tablasHabilitadas) || 1);
-    const ids = new Set();
-    for (let n = desde; n <= hasta; n += TABLES_PER_SHARD) ids.add(tableShardId('T' + String(n).padStart(3, '0')));
-    const snaps = await Promise.all([...ids].map(id => getDoc(doc(db, INVENTORY_COLLECTION, id))));
-    let limite = 0;
-    snaps.forEach(shard => Object.values(shard.exists() ? (shard.data()?.occupied || {}) : {}).forEach(data => {
-      if (data.reservedBy === myClientId && data.status === 'RESERVADA' && data.reservedUntil > Date.now()) {
-        propias.push(data.code); limite = Math.max(limite, data.reservedUntil);
-      }
-    }));
-
-    if (propias.length > 0) {
-      selectedTables = propias;
-      reservationEndTime = limite;
-
-      updateSummary();
-      renderTables();
-
-      document.getElementById('reservation-timer-box').classList.remove('hidden');
-      startReservationTimer();
-    } else {
-      selectedTables = [];
-      reservationEndTime = null;
-    }
-  } catch (e) {
-    console.error("Error recuperando tiempo de reserva:", e);
-  }
-}
-
 function startReservationTimer() {
     if (selectedTables.length === 0) {
       document.getElementById('reservation-timer-box').classList.add('hidden');
@@ -2928,9 +2925,13 @@ function startReservationTimer() {
   }
 
   async function releaseCurrentReservations() {
-    if (selectedTables.length === 0) return;
+    if (selectedTables.length === 0) {
+      clearLocalReservation();
+      return;
+    }
     const tablesToRelease = [...selectedTables];
     selectedTables = [];
+    clearLocalReservation();
 
     for (const code of tablesToRelease) {
       try {
@@ -2974,7 +2975,7 @@ function startReservationTimer() {
     pageAvailabilityCache.clear();
     inventoryCache.clear();
     ultimoRefrescoDisponibilidad = 0;
-    localStorage.removeItem('ltb_current_reservation');
+    clearLocalReservation();
     if (history.state?.ltbPurchaseComplete) history.replaceState(null, '', location.href);
     proofFile = null;
     document.getElementById('btn-remove-proof-free')?.classList.add('hidden');
@@ -3733,9 +3734,13 @@ function startReservationTimer() {
       return;
     }
 
-    // Congelamos la selección exacta que se va a comprar para que toda la operación
-    // use el mismo grupo de tablas de principio a fin.
-    const tablesToBuy = [...selectedTables];
+    // Solo se registra la selección que existe en esta visita y que el cliente
+    // marcó expresamente. Nunca se incorporan tablas recuperadas de visitas previas.
+    const tablesToBuy = selectedTables.map(code => String(code));
+    if (new Set(tablesToBuy).size !== tablesToBuy.length) {
+      alert('Detectamos números repetidos en tu selección. Revisa las tablas e inténtalo nuevamente.');
+      return;
+    }
 
     // La validación ya pasó. Desde aquí se bloquean ambos botones antes
     // de iniciar cualquier operación asíncrona con Firebase.
@@ -3944,6 +3949,7 @@ function startReservationTimer() {
       // posterior nunca intente liberar estas tablas, incluso si falla la UI.
       selectedTables = [];
       reservationEndTime = null;
+      clearLocalReservation();
 
       // Una vez guardado el pedido actual, recuperamos todos los pedidos del mismo
       // WhatsApp y generamos UN SOLO enlace con todas sus tablas registradas.
@@ -4036,6 +4042,7 @@ function startReservationTimer() {
       document.getElementById('main-flow-container').classList.add('hidden');
       document.getElementById('floating-purchase-actions')?.classList.remove('visible');
       document.body.classList.remove('has-floating-purchase-actions');
+      document.body.style.removeProperty('--floating-purchase-panel-space');
       document.getElementById('success-exclusive-screen').classList.remove('hidden');
 
     } catch (err) {
@@ -4091,6 +4098,7 @@ function startReservationTimer() {
       if (orderCompleted) {
         document.getElementById('floating-purchase-actions')?.classList.remove('visible');
         document.body.classList.remove('has-floating-purchase-actions');
+        document.body.style.removeProperty('--floating-purchase-panel-space');
       }
     }
   }
