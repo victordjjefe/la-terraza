@@ -220,9 +220,9 @@
     }
 
 
-    /* Pantalla de carga inicial: se oculta automáticamente al terminar Firebase. */
+    /* Pantalla inicial visible mientras Firebase verifica el estado de las compras. */
     .initial-loader{
-      position:fixed;inset:0;z-index:10000;display:none;
+      position:fixed;inset:0;z-index:10000;display:flex;
       align-items:center;justify-content:center;
       background:linear-gradient(155deg,#f8fafc 0%,#fff8ed 100%);
       padding:18px;color:#172033;font-family:inherit;
@@ -880,7 +880,7 @@
     <h2 class="loader-title">Preparando tu experiencia</h2>
     <div class="loader-status">
       <div class="spinner" aria-hidden="true"></div>
-      <div class="loader-heading" id="loader-heading">Cargando tablas...</div>
+      <div class="loader-heading" id="loader-heading">Verificando el estado de las compras...</div>
     </div>
     <button type="button" id="loader-action" class="loader-action">REINTENTAR CARGA</button>
   </div>
@@ -916,7 +916,7 @@
     </div>
   </div>
 
-  <div id="enabled-screen">
+  <div id="enabled-screen" class="hidden">
     <div class="banner-container" id="banner-section">
       <img src="portadayminiatura.webp" alt="Portada de La Terraza Bingo" class="banner-img" width="1200" height="675" loading="eager" fetchpriority="high" decoding="async" onerror="this.style.display='none'">
       <div class="hero-title">COMPRA TUS TABLAS DIGITALES</div>
@@ -1793,6 +1793,19 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
   }
 
   function listenConfig() {
+    let cargaInicialFinalizada = false;
+    const finalizarCargaInicial = () => {
+      if (cargaInicialFinalizada) return;
+      cargaInicialFinalizada = true;
+      const loader = document.getElementById('initial-loader');
+      if (!loader) return;
+      loader.classList.add('is-hiding');
+      window.setTimeout(() => {
+        loader.style.display = 'none';
+        loader.classList.remove('is-hiding');
+      }, 260);
+    };
+
     // Caché local de datos generales del bingo: permite pintar fecha, hora y valor
     // inmediatamente. Firebase sigue verificando cambios en el documento de evento.
     const CONFIG_CACHE_KEY = 'terraza_bingo_config_cache_v1';
@@ -1848,6 +1861,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
         document.getElementById('disabled-message-title').textContent = "SIN CONFIGURACIÓN";
         document.getElementById('disabled-message-body').textContent = "El evento todavía no está configurado";
         mostrarBuscadorEnEspera(false);
+        finalizarCargaInicial();
         return;
       }
 
@@ -1893,6 +1907,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
         clearInterval(timerInterval);
         reservationEndTime = null;
         clearLocalReservation();
+        finalizarCargaInicial();
         return;
       }
 
@@ -1965,6 +1980,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
         document.getElementById('disabled-message-title').textContent = 'TIEMPO DE COMPRA FINALIZADO';
         document.getElementById('disabled-message-body').textContent = 'El periodo para adquirir tablas del bingo ha terminado.';
         mostrarBuscadorEnEspera(true);
+        finalizarCargaInicial();
         return;
       }
 
@@ -1974,6 +1990,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
         document.getElementById('disabled-message-title').textContent = 'COMPRAS AÚN NO DISPONIBLES';
         document.getElementById('disabled-message-body').textContent = `Las tablas estarán disponibles desde ${config.ventaDesdeFecha} ${config.ventaDesdeHora}.`;
         mostrarBuscadorEnEspera(false);
+        finalizarCargaInicial();
         return;
       }
 
@@ -1985,6 +2002,14 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       document.getElementById('info-fecha').textContent = fechaBonita(config.fecha);
       document.getElementById('info-hora').textContent = horaBonita(config.hora);
       document.getElementById('info-valor').textContent = (config.valor || 0).toLocaleString();
+      finalizarCargaInicial();
+    }, (error) => {
+      console.error('No fue posible verificar la configuración del evento en Firebase:', error);
+      if (cargaInicialFinalizada) return;
+      const loader = document.getElementById('initial-loader');
+      const heading = document.getElementById('loader-heading');
+      if (loader) loader.classList.add('error');
+      if (heading) heading.textContent = 'No fue posible verificar si las compras están disponibles. Revisa tu conexión e inténtalo nuevamente.';
     });
   }
 
@@ -2161,9 +2186,6 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
       const cfg = await esperarConfiguracion();
       if (!cfg) return;
       construirTablasDesdeRango();
-      const loader = document.getElementById('initial-loader');
-      if (loader) { loader.style.display = 'none'; loader.classList.remove('error', 'is-hiding'); }
-
       // Cada visita comienza con selección vacía. No se recuperan reservas
       // anteriores desde Firebase ni se agregan tablas automáticamente al pedido.
     } catch (error) {
@@ -2237,7 +2259,7 @@ ${LINK_GRUPO_WHATSAPP_BINGO}
   const loaderAction = document.getElementById('loader-action');
   if (loaderAction) loaderAction.addEventListener('click', () => {
     const loader = document.getElementById('initial-loader');
-    if (loader && loader.classList.contains('error')) listenTables();
+    if (loader && loader.classList.contains('error')) window.location.reload();
   });
 
   function actualizarTablaLocal(code, cambios) {
