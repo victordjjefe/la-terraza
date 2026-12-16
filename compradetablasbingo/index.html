@@ -1010,7 +1010,7 @@
         <div class="form-group" id="proof-group-container">
           <span class="proof-title">📸 COMPROBANTE DE PAGO — OBLIGATORIO</span>
           <label class="proof-upload-label" for="proof-file">📤 PRESIONA AQUÍ PARA SUBIR EL COMPROBANTE
-            <input type="file" id="proof-file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" required aria-describedby="proof-file-status">
+            <input type="file" id="proof-file" accept="image/jpeg,image/jpg,image/png,.jpg,.jpeg,.png" required aria-describedby="proof-file-status">
           </label>
           <div id="proof-file-status" role="status" aria-live="polite">⚠️ Todavía no has adjuntado tu comprobante. Solo se aceptan imágenes JPG o PNG.</div>
 
@@ -3096,12 +3096,12 @@ function startReservationTimer() {
   async function prepararComprobanteFirestore(file) {
     if (!file) return null;
 
-    const allowedTypes = ['image/jpeg', 'image/png'];
     const maxInputSize = 15 * 1024 * 1024;
     const TARGET_DATA_URL_BYTES = 450 * 1024;
+    const formatoImagen = await detectarFormatoImagenComprobante(file);
 
-    if (!allowedTypes.includes(file.type)) {
-      throw new Error('Formato no permitido. Usa una imagen JPG o PNG.');
+    if (!formatoImagen) {
+      throw new Error('Formato no permitido. Usa una imagen JPG o PNG válida.');
     }
 
     if (file.size > maxInputSize) {
@@ -3259,6 +3259,35 @@ function startReservationTimer() {
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && proofRequiredModal.classList.contains('active')) cerrarAvisoComprobante(); });
 
+  // Comprueba el formato real leyendo la firma del archivo, no solo file.type.
+  // Algunos celulares/navegadores entregan MIME vacío o image/jpg aunque sea JPEG.
+  async function detectarFormatoImagenComprobante(file) {
+    if (!file || typeof file.slice !== 'function' || !file.size) return null;
+    try {
+      const encabezado = file.slice(0, 12);
+      let buffer;
+      if (typeof encabezado.arrayBuffer === 'function') {
+        buffer = await encabezado.arrayBuffer();
+      } else {
+        buffer = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('No fue posible leer el archivo.'));
+          reader.readAsArrayBuffer(encabezado);
+        });
+      }
+      const bytes = new Uint8Array(buffer);
+      const esJpeg = bytes.length >= 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF;
+      const esPng = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
+        bytes[2] === 0x4E && bytes[3] === 0x47 && bytes[4] === 0x0D &&
+        bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A;
+      return esJpeg ? 'image/jpeg' : (esPng ? 'image/png' : null);
+    } catch (error) {
+      console.warn('No se pudo comprobar el formato del comprobante:', error);
+      return null;
+    }
+  }
+
   // Carga OCR en el navegador. No envía la imagen a un servicio externo ni cobra por imagen.
   // El primer uso requiere conexión para descargar la biblioteca y el modelo de idioma.
   function cargarMotorOCRComprobante() {
@@ -3268,11 +3297,90 @@ function startReservationTimer() {
       const script = document.createElement('script');
       script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
       script.async = true;
-      script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error('No se pudo iniciar el lector de texto.'));
-      script.onerror = () => reject(new Error('No se pudo descargar el lector de texto. Revisa la conexión e inténtalo de nuevo.'));
+      script.onload = () => {
+        if (window.Tesseract) {
+          resolve(window.Tesseract);
+        } else {
+          tesseractLoaderPromise = null;
+          reject(new Error('No se pudo iniciar el lector de texto.'));
+        }
+      };
+      script.onerror = () => {
+        tesseractLoaderPromise = null;
+        reject(new Error('No se pudo descargar el lector de texto. Revisa la conexión e inténtalo de nuevo.'));
+      };
       document.head.appendChild(script);
     });
     return tesseractLoaderPromise;
+  }
+
+  // Genera una segunda versión temporal para OCR: amplía capturas pequeñas,
+  // mejora contraste y pasa a escala de grises sin modificar el archivo original.
+  async function crearImagenMejoradaParaOCR(file) {
+    let fuente = null;
+    let esBitmap = false;
+
+    if (typeof createImageBitmap === 'function') {
+      try {
+        fuente = await createImageBitmap(file);
+        esBitmap = true;
+      } catch (error) {
+        console.warn('Se usará el lector de imagen alternativo para OCR:', error);
+      }
+    }
+
+    if (!fuente) {
+      fuente = await new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('No fue posible preparar la imagen para lectura.'));
+        };
+        img.src = url;
+      });
+    }
+
+    try {
+      const originalWidth = fuente.width || fuente.naturalWidth;
+      const originalHeight = fuente.height || fuente.naturalHeight;
+      if (!originalWidth || !originalHeight) throw new Error('La imagen no tiene dimensiones válidas.');
+
+      const maxOriginal = Math.max(originalWidth, originalHeight);
+      const scale = Math.min(2400 / maxOriginal, maxOriginal < 1400 ? 1.6 : 1);
+      const width = Math.max(1, Math.round(originalWidth * scale));
+      const height = Math.max(1, Math.round(originalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+      if (!ctx) throw new Error('No fue posible preparar la imagen para lectura.');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(fuente, 0, 0, width, height);
+
+      const imageData = ctx.getImageData(0, 0, width, height);
+      const pixels = imageData.data;
+      const contraste = 1.18;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const gris = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+        const mejorado = Math.max(0, Math.min(255, (gris - 128) * contraste + 128));
+        pixels[i] = mejorado;
+        pixels[i + 1] = mejorado;
+        pixels[i + 2] = mejorado;
+      }
+      ctx.putImageData(imageData, 0, 0);
+      return canvas;
+    } finally {
+      if (esBitmap && typeof fuente.close === 'function') fuente.close();
+    }
   }
 
   function textoPareceComprobantePago(textoOCR) {
@@ -3280,24 +3388,24 @@ function startReservationTimer() {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
+      .replace(/[\r\n\t]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+    const textoCompacto = texto.replace(/[^a-z0-9]/g, '');
 
-    // Señales habituales de comprobantes de bancos y billeteras colombianas.
-    // Se incluyen variantes de texto que suelen aparecer en capturas comprimidas.
-    const palabrasPago = /comprobante|transferencia|transaccion|pago|pagaste|recibiste|enviaste|enviado|recibido|operacion exitosa|transaccion exitosa|pago exitoso|envio exitoso|transferencia exitosa|aprobada|aprobado|movimiento|numero de aprobacion|detalle del pago|detalle de transaccion|completada|exitosamente/.test(texto);
-    const entidadFinanciera = /nequi|daviplata|bancolombia|davivienda|bbva|banco de bogota|banco popular|banco de occidente|av villas|scotiabank|colpatria|transfiya|pse|dale|movii|nu bank|nubank|banco caja social|finandina|itau|bold|mercado pago|mercadopago/.test(texto);
-    const camposTransaccion = /valor|monto|total|fecha|hora|referencia|destino|destinatario|origen|cuenta|numero|id de transaccion|id transaccion|cop|pesos|saldo/.test(texto);
-    const contieneImporteONumero = /(?:\$\s?\d[\d.,]*|\b\d[\d.,]{2,}\b)/.test(texto);
+    // Se amplían expresiones frecuentes en comprobantes colombianos y variantes
+    // que el OCR suele producir cuando la captura llega comprimida.
+    const palabrasPago = /comprobante|transferencia|transacci[o0]n|pago|pagaste|pagad[oa]|recibiste|recibid[oa]|enviaste|envio|transferiste|consignaci[o0]n|consignaste|deposito|abono|operaci[o0]n|movimiento|aprobaci[o0]n|aprobada|aprobado|exitos[oa]|exitosamente|completad[oa]|realizad[oa]|confirmad[oa]|dinero enviado|dinero recibido/.test(texto);
+    const entidadFinanciera = /nequ[i1l|]|davi[\s-]*plata|bancol[o0]mbia|davi[vw]ienda|bbva|banco de bogota|banco popular|banco de occidente|av villas|scotiabank|colpatria|transfiya|\bpse\b|\bdale\b|movii|nu\s?bank|nubank|banco caja social|caja social|finandina|itau|bold|mercado\s?pago|mercadopago|bancoomeva|banco agrario|banco falabella|rappi\s?pay|rappipay|lulo|bre[\s-]?b|\bllave\b/.test(texto);
+    const camposTransaccion = /valor|monto|total|fecha|hora|referencia|destino|destinatario|origen|cuenta|numero|id de transacci[o0]n|id transacci[o0]n|codigo|aprobaci[o0]n|detalle|saldo|concepto|comprobante|operaci[o0]n/.test(texto);
+    const contieneImporteONumero = /(?:\$\s?\d[\d.,]*|\b(?:cop)\s?\$?\s?\d[\d.,]*|\b\d[\d.,]{2,}\s?cop\b|\b\d[\d.,]{2,}\b)/.test(texto);
 
-    // Antes se exigían 3 de 4 grupos. Eso rechazaba capturas reales cuando
-    // WhatsApp comprimía la imagen o el OCR omitía una parte del texto.
-    // Ahora bastan 2 señales independientes, pero deben incluir contexto
-    // de pago/banco y además algún dato de transacción o importe.
     const grupos = [palabrasPago, entidadFinanciera, camposTransaccion, contieneImporteONumero].filter(Boolean).length;
     const tieneContextoPago = palabrasPago || entidadFinanciera;
     const tieneDatoTransaccion = camposTransaccion || contieneImporteONumero;
-    const textoSuficiente = texto.length >= 10;
+    // Se reduce el mínimo de texto: capturas cortas como "PSE $10.000"
+    // no deben rechazarse solo por tener menos de diez caracteres OCR.
+    const textoSuficiente = textoCompacto.length >= 6;
 
     return {
       valido: textoSuficiente && grupos >= 2 && tieneContextoPago && tieneDatoTransaccion,
@@ -3306,9 +3414,16 @@ function startReservationTimer() {
     };
   }
 
-  async function validarComprobantePorContenido(file) {
-    if (!file || !['image/jpeg', 'image/png'].includes(file.type)) {
-      return { valido: false, mensaje: 'Solo se aceptan capturas JPG o PNG de un comprobante de pago.' };
+  async function validarComprobantePorContenido(file, formatoDetectado = null) {
+    if (!file) {
+      return { valido: false, mensaje: 'Selecciona una captura JPG o PNG de tu comprobante de pago.' };
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      return { valido: false, mensaje: 'La imagen supera el máximo permitido de 15 MB. Intenta subir una captura de pantalla más liviana.' };
+    }
+    const formato = formatoDetectado || await detectarFormatoImagenComprobante(file);
+    if (!formato) {
+      return { valido: false, mensaje: 'El archivo no parece ser una imagen JPG o PNG válida. Selecciona nuevamente tu captura de pago.' };
     }
     if (comprobanteValidadoFile === file) return { valido: true, cache: true };
     if (comprobanteValidacionPromise && comprobanteValidacionPromise.file === file) return comprobanteValidacionPromise.promise;
@@ -3316,16 +3431,33 @@ function startReservationTimer() {
     const promise = (async () => {
       try {
         const ocr = await cargarMotorOCRComprobante();
-        const resultado = await ocr.recognize(file, 'spa+eng');
-        const lectura = textoPareceComprobantePago(resultado?.data?.text || '');
+        const resultadoOriginal = await ocr.recognize(file, 'spa+eng');
+        const textoOriginal = resultadoOriginal?.data?.text || '';
+        let lectura = textoPareceComprobantePago(textoOriginal);
+
+        // Si el primer reconocimiento no encuentra suficientes señales,
+        // se intenta una segunda lectura con la imagen ampliada y mejorada.
         if (!lectura.valido) {
-          return { valido: false, mensaje: 'Este es un sistema de validación automática de pagos. El archivo seleccionado no contiene señales suficientes de un comprobante válido. Debes realizar un pago real y subir una captura auténtica, completa y legible de la transacción. No se aceptan fotos, paisajes, personas, animales, logos ni imágenes ajenas a un pago.' };
+          const imagenMejorada = await crearImagenMejoradaParaOCR(file);
+          const resultadoMejorado = await ocr.recognize(imagenMejorada, 'spa+eng');
+          const textoCombinado = [textoOriginal, resultadoMejorado?.data?.text || ''].filter(Boolean).join(' ');
+          lectura = textoPareceComprobantePago(textoCombinado);
+        }
+
+        if (!lectura.valido) {
+          return {
+            valido: false,
+            mensaje: 'No logramos leer suficiente información del pago en esta imagen. Si es un comprobante real, intenta subir una captura completa y nítida donde se alcancen a ver la entidad financiera, el valor o los datos de la transacción. La compresión puede dificultar la lectura automática; este resultado no significa por sí solo que el pago sea falso. No se aceptan fotos ni imágenes ajenas al pago.'
+          };
         }
         comprobanteValidadoFile = file;
         return { valido: true };
       } catch (error) {
         console.error('Error al analizar el comprobante:', error);
-        return { valido: false, mensaje: 'No fue posible completar la validación automática. Verifica tu conexión e intenta nuevamente con una captura auténtica, completa y legible de tu comprobante de pago.' };
+        return {
+          valido: false,
+          mensaje: 'No fue posible ejecutar el lector automático. Comprueba tu conexión e inténtalo nuevamente con la misma captura; el archivo no se ha enviado ni se ha perdido.'
+        };
       }
     })();
     comprobanteValidacionPromise = { file, promise };
@@ -3377,7 +3509,7 @@ function startReservationTimer() {
   }
   function mostrarModalValidacionComprobante(mensaje) {
     proofValidationTitle.textContent = 'Comprobante inválido';
-    proofValidationMessage.textContent = 'Este es un sistema de validación automática de pagos. El comprobante no es válido. Debes realizar el pago y subir una captura auténtica, completa y legible del comprobante real de la transacción. No se aceptan imágenes distintas al comprobante del pago realizado.';
+    proofValidationMessage.textContent = mensaje || 'No logramos identificar suficientes señales de un comprobante de pago. Si tu captura es real, intenta subirla completa y con buena nitidez.';
     proofValidationIcon.textContent = '✕';
     proofValidationIcon.style.background = '#fef2f2';
     proofValidationIcon.style.color = '#dc2626';
@@ -3478,13 +3610,20 @@ function startReservationTimer() {
       return;
     }
 
-    const allowedTypes = ['image/jpeg', 'image/png'];
-    if (!allowedTypes.includes(file.type)) {
+    const formatoImagen = await detectarFormatoImagenComprobante(file);
+    if (!formatoImagen) {
       e.target.value = '';
-      actualizarEstadoArchivoComprobante('Selecciona únicamente una imagen JPG o PNG.');
-      alert('Selecciona únicamente una imagen JPG o PNG.');
+      actualizarEstadoArchivoComprobante('El archivo no parece ser una imagen JPG o PNG válida.');
+      alert('Selecciona una captura válida en formato JPG o PNG.');
       return;
     }
+    if (file.size > 15 * 1024 * 1024) {
+      e.target.value = '';
+      actualizarEstadoArchivoComprobante('La imagen supera el máximo permitido de 15 MB. Intenta con una captura más liviana.');
+      alert('La imagen supera el máximo permitido de 15 MB. Intenta con una captura más liviana.');
+      return;
+    }
+    if (e.target.files[0] !== file) return;
 
     mostrarVistaPreviaComprobante(file);
     establecerEstadoProcesoComprobante(true, 'Validando comprobante, por favor espera...');
@@ -3496,7 +3635,7 @@ function startReservationTimer() {
     }
     try {
       // La persona ve el estado de validación mientras se analiza la imagen.
-      const resultado = await validarComprobantePorContenido(file);
+      const resultado = await validarComprobantePorContenido(file, formatoImagen);
       if (e.target.files[0] !== file) {
         establecerEstadoProcesoComprobante(false);
         if (comprobanteParaTablasAdicionales) cerrarModalValidacionComprobante();
