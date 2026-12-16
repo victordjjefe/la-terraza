@@ -3,14 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Navidad Solidaria - Inscripciones</title>
-    <meta name="description" content="Navidad Solidaria: inscribe niños y padrinos para compartir alegría, ilusión y esperanza esta Navidad.">
+    <title>Navidad Solidaria | Inscripciones cerradas</title>
+    <meta name="description" content="El periodo de inscripciones de Navidad Solidaria ha finalizado. Gracias por participar.">
     <link rel="canonical" href="https://laterrazacalipodcast.top/navidad-solidaria/">
     <!-- Vista previa al compartir el enlace (WhatsApp, Facebook y otras plataformas) -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://laterrazacalipodcast.top/navidad-solidaria/">
-    <meta property="og:title" content="Navidad Solidaria - Inscripciones">
-    <meta property="og:description" content="¡Sembrando sonrisas en cada corazón! Inscribe a un niño o conviértete en padrino de Navidad Solidaria.">
+    <meta property="og:title" content="Navidad Solidaria | Inscripciones cerradas">
+    <meta property="og:description" content="El periodo de inscripciones de Navidad Solidaria ha finalizado. Gracias por participar.">
     <meta property="og:image" content="https://laterrazacalipodcast.top/navidad-solidaria/portada.png">
     <meta property="og:image:secure_url" content="https://laterrazacalipodcast.top/navidad-solidaria/portada.png">
     <meta property="og:image:type" content="image/png">
@@ -18,8 +18,8 @@
     <meta property="og:image:height" content="1024">
     <meta property="og:image:alt" content="Portada de la campaña Navidad Solidaria de La Terraza Cali">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Navidad Solidaria - Inscripciones">
-    <meta name="twitter:description" content="¡Sembrando sonrisas en cada corazón! Inscribe a un niño o conviértete en padrino de Navidad Solidaria.">
+    <meta name="twitter:title" content="Navidad Solidaria | Inscripciones cerradas">
+    <meta name="twitter:description" content="El periodo de inscripciones de Navidad Solidaria ha finalizado. Gracias por participar.">
     <meta name="twitter:image" content="https://laterrazacalipodcast.top/navidad-solidaria/portada.png">
     <!-- Google Fonts & FontAwesome -->
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
@@ -188,6 +188,49 @@
             font-size: 0.82rem;
             color: #555;
             line-height: 1.4;
+        }
+
+        /* Aviso público permanente: periodo de inscripciones finalizado */
+        .closure-notice {
+            text-align: center;
+            background: #fff8f0;
+            border: 2px solid var(--gold);
+            border-radius: 18px;
+            padding: 26px 20px;
+            margin: 8px 0 12px;
+            box-shadow: 0 8px 22px rgba(27, 67, 50, 0.10);
+        }
+
+        .closure-notice .closure-icon {
+            width: 62px;
+            height: 62px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 14px;
+            border-radius: 50%;
+            background: var(--christmas-green);
+            color: #fff;
+            font-size: 1.65rem;
+        }
+
+        .closure-notice h2 {
+            font-family: 'Mountains of Christmas', cursive;
+            font-size: 1.8rem;
+            color: var(--dark-red);
+            margin-bottom: 10px;
+        }
+
+        .closure-notice p {
+            color: #555;
+            font-size: 0.9rem;
+            line-height: 1.65;
+        }
+
+        .closure-notice .closure-thanks {
+            margin-top: 12px;
+            color: var(--christmas-green);
+            font-weight: 600;
         }
 
         /* Botones del menú principal */
@@ -779,25 +822,17 @@
 
         <div class="content">
             
-            <!-- PANTALLA PRINCIPAL (MENÚ) -->
+            <!-- PANTALLA PRINCIPAL: INSCRIPCIONES CERRADAS -->
             <div id="main-screen" class="screen active">
-                <div class="decor-banner">
-                    <img src="https://cdn-icons-png.flaticon.com/512/743/743007.png" alt="Árbol de Navidad">
-                </div>
-
-                <div class="welcome-box">
-                    <h2>¡Haz una sonrisa realidad!</h2>
-                    <p>Esta Navidad nos unimos para llevar alegría, ilusión y esperanza a los niños. Inscribe a tu pequeño o conviértete en padrino mágico de un gran sueño.</p>
-                </div>
-
-                <div class="menu-buttons">
-                    <button class="btn-nav" onclick="showScreen('kids-screen')">
-                        <i class="fa-solid fa-child-reaching"></i> Inscribir Niños
-                    </button>
-                    <button class="btn-nav green" onclick="showScreen('godparents-screen')">
-                        <i class="fa-solid fa-gift"></i> Inscribir Padrinos
-                    </button>
-                </div>
+                <section class="closure-notice" role="status" aria-live="polite">
+                    <div class="closure-icon" aria-hidden="true">
+                        <i class="fa-solid fa-calendar-check"></i>
+                    </div>
+                    <h2>¡Inscripciones cerradas!</h2>
+                    <p><strong>El periodo de inscripción de Navidad Solidaria ha finalizado.</strong></p>
+                    <p>En este momento ya no estamos recibiendo nuevos registros de niños ni de padrinos.</p>
+                    <p class="closure-thanks">Muchas gracias por tu interés y por ayudarnos a compartir alegría esta Navidad.</p>
+                </section>
             </div>
 
             <!-- PANTALLA INSCRIPCIÓN DE NIÑOS -->
@@ -1007,6 +1042,8 @@
     <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
     <script>
         const ADMIN_EMAIL = "laterrazacali@gmail.com";
+        // Cierre permanente de inscripciones. El acceso administrativo se conserva.
+        const REGISTRATIONS_CLOSED = true;
         // La sesión persistente de Firebase por sí sola no habilita el panel en esta carga de página.
         let adminAccessGranted = false;
 
@@ -1056,9 +1093,9 @@
             }
             window.scrollTo(0, 0);
             setupAutoScroll();
-            initFirebase();
+            // La portada de cierre es estática y no depende de Firebase.
+            // Firebase se inicializa cuando el administrador solicita entrar a Configuración.
             updateCounters(0);
-            refreshPublicKidCount();
         });
 
         async function showSharedLetter(kidId) {
@@ -1164,6 +1201,11 @@
         }
 
         function showScreen(screenId) {
+            // Las pantallas de inscripción permanecen bloqueadas de forma permanente.
+            if (REGISTRATIONS_CLOSED && (screenId === 'kids-screen' || screenId === 'godparents-screen')) {
+                screenId = 'main-screen';
+            }
+
             // Nunca mostrar el panel solo porque Firebase conserve una sesión anterior.
             if (screenId === 'admin-screen' && (!adminAccessGranted || !isAdminAuthenticated())) {
                 adminAccessGranted = false;
@@ -1418,6 +1460,10 @@
 
         async function saveKid(e) {
             e.preventDefault();
+            if (REGISTRATIONS_CLOSED) {
+                alert('El periodo de inscripción ya finalizó. No estamos recibiendo nuevos registros.');
+                return;
+            }
             const form = document.getElementById('kid-form');
             const submitButton = form.querySelector('button[type="submit"]');
             if (!initFirebase()) {
@@ -1494,6 +1540,10 @@
 
         async function saveGodparent(e) {
             e.preventDefault();
+            if (REGISTRATIONS_CLOSED) {
+                alert('El periodo de inscripción ya finalizó. No estamos recibiendo nuevos registros.');
+                return;
+            }
             const form = document.getElementById('godparent-form');
             const submitButton = form.querySelector('button[type="submit"]');
             if (!initFirebase()) {
