@@ -3473,26 +3473,34 @@ function startReservationTimer() {
       .replace(/[\r\n\t]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    const textoCompacto = texto.replace(/[^a-z0-9]/g, '');
 
-    // Se amplían expresiones frecuentes en comprobantes colombianos y variantes
-    // que el OCR suele producir cuando la captura llega comprimida.
-    const palabrasPago = /comprobante|transferencia|transacci[o0]n|pago|pagaste|pagad[oa]|recibiste|recibid[oa]|enviaste|envio|transferiste|consignaci[o0]n|consignaste|deposito|abono|operaci[o0]n|movimiento|aprobaci[o0]n|aprobada|aprobado|exitos[oa]|exitosamente|completad[oa]|realizad[oa]|confirmad[oa]|dinero enviado|dinero recibido/.test(texto);
+    // Señales habituales de comprobantes colombianos. Se admiten variaciones
+    // OCR y no se exige que el motor lea todos los campos del recibo.
+    const palabrasPago = /\b(comprobante|transferencia|transaccion|pago|pagaste|pagado|pagada|recibiste|recibido|recibida|enviaste|envio|transferiste|consignacion|consignaste|deposito|abono|operacion|movimiento|aprobacion|aprobada|aprobado|exitoso|exitosa|completado|completada|realizado|realizada|confirmado|confirmada|dinero enviado|dinero recibido)\b/.test(texto);
     const entidadFinanciera = /nequ[i1l|]|davi[\s-]*plata|bancol[o0]mbia|davi[vw]ienda|bbva|banco de bogota|banco popular|banco de occidente|av villas|scotiabank|colpatria|transfiya|\bpse\b|\bdale\b|movii|nu\s?bank|nubank|banco caja social|caja social|finandina|itau|bold|mercado\s?pago|mercadopago|bancoomeva|banco agrario|banco falabella|rappi\s?pay|rappipay|lulo|bre[\s-]?b|\bllave\b/.test(texto);
-    const camposTransaccion = /valor|monto|total|fecha|hora|referencia|destino|destinatario|origen|cuenta|numero|id de transacci[o0]n|id transacci[o0]n|codigo|aprobaci[o0]n|detalle|saldo|concepto|comprobante|operaci[o0]n/.test(texto);
-    const contieneImporteONumero = /(?:\$\s?\d[\d.,]*|\b(?:cop)\s?\$?\s?\d[\d.,]*|\b\d[\d.,]{2,}\s?cop\b|\b\d[\d.,]{2,}\b)/.test(texto);
 
-    const grupos = [palabrasPago, entidadFinanciera, camposTransaccion, contieneImporteONumero].filter(Boolean).length;
-    const tieneContextoPago = palabrasPago || entidadFinanciera;
-    const tieneDatoTransaccion = camposTransaccion || contieneImporteONumero;
-    // Se reduce el mínimo de texto: capturas cortas como "PSE $10.000"
-    // no deben rechazarse solo por tener menos de diez caracteres OCR.
-    const textoSuficiente = textoCompacto.length >= 6;
+    // Importes: $15.000, COP 15000, 15.000 COP.
+    const contieneImporte = /(?:\$\s?\d[\d.,]*|\bcop\s?\$?\s?\d[\d.,]*|\b\d[\d.,]{2,}\s?cop\b)/.test(texto);
+    // Datos que suelen acompañar el recibo, incluso cuando el OCR no identifica
+    // las etiquetas: fechas, horas, referencias, códigos o números de operación.
+    const contieneDatoNumerico = /\b\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{5,}\b/.test(texto);
+    const camposTransaccion = /\b(valor|monto|total|fecha|hora|referencia|destino|destinatario|origen|cuenta|numero|codigo|aprobacion|detalle|saldo|concepto|comprobante|operacion)\b/.test(texto);
+
+    // Criterio flexible: marca bancaria + importe; o lenguaje de pago +
+    // importe/dato de transacción; o importe + referencia/fecha/código.
+    // Esto evita rechazar recibos legítimos por OCR incompleto, sin aceptar
+    // fotografías corrientes que solo contienen texto o números aislados.
+    const contextoPago = palabrasPago || entidadFinanciera;
+    const datoDePago = contieneImporte || camposTransaccion || contieneDatoNumerico;
+    const tieneSenalesSuficientes =
+      (contextoPago && datoDePago) ||
+      (contieneImporte && (contieneDatoNumerico || camposTransaccion));
 
     return {
-      valido: textoSuficiente && grupos >= 2 && tieneContextoPago && tieneDatoTransaccion,
+      valido: texto.length >= 8 && tieneSenalesSuficientes,
       texto,
-      grupos
+      requiereRevisionManual: tieneSenalesSuficientes,
+      grupos: [palabrasPago, entidadFinanciera, contieneImporte, contieneDatoNumerico, camposTransaccion].filter(Boolean).length
     };
   }
 
@@ -3746,17 +3754,17 @@ function startReservationTimer() {
       cerrarAvisoComprobante();
 
       comprobanteValidadoFile = archivoNormalizado;
-      comprobanteRevisionManual = false;
+      comprobanteRevisionManual = true;
       const estadoComprobanteValido = document.getElementById('proof-file-status');
       if (estadoComprobanteValido) {
         estadoComprobanteValido.classList.remove('error');
         estadoComprobanteValido.classList.add('ready');
-        estadoComprobanteValido.textContent = '✅ Comprobante reconocido. Ahora completa tus datos para continuar.';
+        estadoComprobanteValido.textContent = '✅ Comprobante adjuntado. Puedes continuar; el pago quedará pendiente de revisión.';
       }
       if (comprobanteParaTablasAdicionales) {
         comprobanteParaTablasAdicionales = false;
         proofValidationTitle.textContent = '¡Comprobante recibido!';
-        proofValidationMessage.textContent = 'El comprobante fue reconocido. Ya puedes seleccionar tus tablas adicionales.';
+        proofValidationMessage.textContent = 'La imagen tiene datos de comprobante. Puedes continuar; el pago quedará pendiente de revisión.';
         proofValidationIcon.textContent = '✓';
         proofValidationIcon.style.background = '#dcfce7';
         proofValidationIcon.style.color = '#15803d';
