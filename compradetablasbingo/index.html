@@ -3529,8 +3529,7 @@ function startReservationTimer() {
         if (!lectura.valido) {
           return {
             valido: false,
-            requiereRevisionManual: true,
-            mensaje: 'La imagen se pudo abrir, pero el lector no logró reconocer con suficiente seguridad los datos del pago. Si sí corresponde al comprobante real de Nequi, Daviplata, banco o Llave, puedes continuar y quedará marcado para revisión manual. No continúes si es una foto, paisaje o imagen ajena al pago.'
+            mensaje: 'No pudimos reconocer esta imagen como un comprobante de pago. Por seguridad, no puedes continuar con esta imagen. Sube una captura completa y legible del comprobante de Nequi, Daviplata, banco o Llave. Si ya pagaste, verifica que la captura muestre el valor, la fecha y los datos de la transacción.'
           };
         }
         comprobanteValidadoFile = file;
@@ -3539,8 +3538,7 @@ function startReservationTimer() {
         console.error('Error al analizar el comprobante:', error);
         return {
           valido: false,
-          requiereRevisionManual: true,
-          mensaje: 'No fue posible completar la lectura automática, pero la imagen sí se pudo abrir. Si es el comprobante real del pago, puedes continuar y quedará marcado para revisión manual. No subas fotos, paisajes ni imágenes ajenas al pago.'
+          mensaje: 'No pudimos verificar el contenido de esta imagen. Por seguridad, no puedes continuar con ella. Intenta nuevamente con una captura completa y legible del comprobante de pago.'
         };
       }
     })();
@@ -3605,19 +3603,7 @@ function startReservationTimer() {
     proofValidationRetry.focus();
   }
 
-  function mostrarModalRevisionManualComprobante(mensaje) {
-    proofValidationTitle.textContent = 'Revisión manual del comprobante';
-    proofValidationMessage.textContent = mensaje || 'La imagen se pudo abrir, pero no logramos leer automáticamente todos los datos del pago. Si corresponde al comprobante real, puedes continuar: quedará identificado para revisión manual. No continúes si es una foto, paisaje o imagen ajena al pago.';
-    proofValidationIcon.textContent = '⚠';
-    proofValidationIcon.style.background = '#fff7ed';
-    proofValidationIcon.style.color = '#b45309';
-    proofValidationBack.style.display = '';
-    proofValidationRetry.style.display = '';
-    proofValidationRegister.style.display = '';
-    proofValidationRegister.textContent = 'Aceptar y continuar';
-    abrirModalValidacionBase('is-manual');
-    proofValidationRegister.focus();
-  }
+
   function mostrarModalComprobanteEliminado() {
     proofValidationTitle.textContent = '¡Comprobante eliminado!';
     proofValidationMessage.textContent = 'El comprobante se eliminó correctamente. Ya puedes continuar y registrar únicamente tu tabla gratis.';
@@ -3657,32 +3643,6 @@ function startReservationTimer() {
     document.getElementById('proof-file').click();
   });
   proofValidationRegister.addEventListener('click', () => {
-    if (proofValidationModal.classList.contains('is-manual')) {
-      if (!proofFile) {
-        cerrarModalValidacionComprobante();
-        return;
-      }
-      // La persona confirma que sí adjuntó el comprobante real.
-      // Se permite continuar, pero el pedido queda marcado para revisión manual.
-      comprobanteValidadoFile = proofFile;
-      comprobanteRevisionManual = true;
-      const estado = document.getElementById('proof-file-status');
-      if (estado) {
-        estado.classList.remove('error');
-        estado.classList.add('ready');
-        estado.textContent = '⚠️ Comprobante adjuntado. Quedará pendiente de revisión manual.';
-      }
-      cerrarModalValidacionComprobante();
-      if (comprobanteParaTablasAdicionales) {
-        comprobanteParaTablasAdicionales = false;
-        const aviso = document.getElementById('tables-selection-error');
-        if (aviso) { aviso.textContent = ''; aviso.classList.remove('visible'); }
-        document.getElementById('card-tables-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        actualizarEtapaCompra('buyer');
-      }
-      return;
-    }
     cerrarModalValidacionComprobante();
     document.getElementById('btn-finish-order').click();
   });
@@ -3766,7 +3726,7 @@ function startReservationTimer() {
         return;
       }
 
-      if (!resultado.valido && !resultado.requiereRevisionManual) {
+      if (!resultado.valido) {
         establecerEstadoProcesoComprobante(false);
         e.target.value = '';
         proofFile = null;
@@ -3784,19 +3744,6 @@ function startReservationTimer() {
       await cargarInventarioParaCompra();
       establecerEstadoProcesoComprobante(false);
       cerrarAvisoComprobante();
-
-      if (resultado.requiereRevisionManual) {
-        // No se bloquea una captura real por un fallo del OCR. La persona debe
-        // confirmar que sí es el comprobante; el pedido queda marcado para revisión.
-        const estadoRevision = document.getElementById('proof-file-status');
-        if (estadoRevision) {
-          estadoRevision.classList.remove('error');
-          estadoRevision.classList.add('ready');
-          estadoRevision.textContent = '⚠️ Imagen adjuntada. Falta confirmar la revisión manual del comprobante.';
-        }
-        mostrarModalRevisionManualComprobante(resultado.mensaje);
-        return;
-      }
 
       comprobanteValidadoFile = archivoNormalizado;
       comprobanteRevisionManual = false;
